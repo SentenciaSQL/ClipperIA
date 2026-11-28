@@ -150,8 +150,9 @@ class CaptionStylePreview extends StatelessWidget {
                     child: Text(
                       sample,
                       textAlign: textAlign,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
+                      maxLines: 6,
+                      overflow: TextOverflow.clip,
                       style: TextStyle(
                         fontFamily: fontName,
                         fontSize: fontSize.clamp(11, 28),

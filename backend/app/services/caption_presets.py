@@ -35,8 +35,9 @@ DEFAULT_STYLE: dict[str, Any] = {
     "margin_r": 40,
     "margin_v": 80,
     "padding": 8,
-    "max_width": 1000,
-    "max_lines": 3,
+    "max_width": 1000,  # legacy absolute (relative to 1080-wide PlayRes)
+    "max_width_norm": 0.92,  # preferred: fraction of canvas width
+    "max_lines": 8,
     "corner_radius": 0,
     # Absolute position in PlayRes coords; null → alignment/margins
     "pos_x": None,
@@ -234,11 +235,21 @@ def normalize_style(style: dict[str, Any] | None) -> dict[str, Any]:
     out["text_opacity"] = max(0.0, min(1.0, float(out.get("text_opacity", 1.0))))
     out["background_opacity"] = max(0.0, min(1.0, float(out.get("background_opacity", 0.0))))
     out["font_size"] = max(8, int(out.get("font_size") or 48))
-    # Position: accept normalized coords
+    # Position: accept normalized coords (resolved against default PlayRes;
+    # export remaps via aspect-aware layout).
     if out.get("pos_x_norm") is not None and out.get("pos_x") is None:
         out["pos_x"] = float(out["pos_x_norm"]) * PLAY_RES_X
     if out.get("pos_y_norm") is not None and out.get("pos_y") is None:
         out["pos_y"] = float(out["pos_y_norm"]) * PLAY_RES_Y
+    if out.get("max_width_norm") is None and out.get("max_width") is not None:
+        try:
+            out["max_width_norm"] = max(
+                0.2, min(1.0, float(out["max_width"]) / float(PLAY_RES_X))
+            )
+        except (TypeError, ValueError, ZeroDivisionError):
+            out["max_width_norm"] = 0.92
+    if out.get("max_width_norm") is not None:
+        out["max_width_norm"] = max(0.2, min(1.0, float(out["max_width_norm"])))
     return out
 
 

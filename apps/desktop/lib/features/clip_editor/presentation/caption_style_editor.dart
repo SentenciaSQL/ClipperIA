@@ -31,7 +31,9 @@ class CaptionStyleEditor extends StatelessWidget {
     final marginV = (style['margin_v'] as num?)?.toDouble() ?? 80;
     final marginL = (style['margin_l'] as num?)?.toDouble() ?? 40;
     final marginR = (style['margin_r'] as num?)?.toDouble() ?? 40;
-    final maxWidth = (style['max_width'] as num?)?.toDouble() ?? 1000;
+    final maxWidthNorm = (style['max_width_norm'] as num?)?.toDouble() ??
+        (((style['max_width'] as num?)?.toDouble() ?? 1000) / 1080)
+            .clamp(0.2, 1.0);
     final padding = (style['padding'] as num?)?.toDouble() ?? 8;
     final letterSpacing = (style['letter_spacing'] as num?)?.toDouble() ?? 0;
     final lineSpacing = (style['line_spacing'] as num?)?.toDouble() ?? 1.0;
@@ -167,12 +169,20 @@ class CaptionStyleEditor extends StatelessWidget {
             });
           },
         ),
-        Text('Max width ${maxWidth.round()} (PlayRes)'),
+        Text(
+          'Max width ${(maxWidthNorm * 100).round()}% of canvas '
+          '(wraps before horizontal overflow)',
+        ),
         Slider(
-          value: maxWidth.clamp(200, 1080),
-          min: 200,
-          max: 1080,
-          onChanged: (v) => _set('max_width', v.round()),
+          value: maxWidthNorm.clamp(0.2, 1.0),
+          min: 0.2,
+          max: 1.0,
+          onChanged: (v) => onChanged({
+            ...style,
+            'max_width_norm': v,
+            // Keep legacy absolute field relative to 1080 for older readers
+            'max_width': (v * 1080).round(),
+          }),
         ),
         Text('Padding ${padding.round()}'),
         Slider(

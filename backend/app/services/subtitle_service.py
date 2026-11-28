@@ -20,6 +20,7 @@ from app.repositories.audio_track_repository import AudioTrackRepository
 from app.repositories.clip_repository import ClipRepository
 from app.repositories.media_repository import MediaRepository
 from app.repositories.transcript_repository import TranscriptRepository
+from app.services.caption_layout import layout_caption_text, play_res_for_aspect
 from app.services.caption_presets import (
     CUSTOM_PRESETS_KEY,
     PLAY_RES_X,
@@ -621,12 +622,32 @@ class SubtitleService:
     def _write_sidecars(
         self, clip_id: str, cues: list[dict[str, Any]], style: dict[str, Any]
     ) -> None:
+        clip = self._clips.get(clip_id)
+        aspect = clip.aspect_ratio if clip is not None else "9:16"
         srt_path = self._settings.subtitles_dir / f"{clip_id}.srt"
         ass_path = self._settings.subtitles_dir / f"{clip_id}.ass"
         vtt_path = self._settings.subtitles_dir / f"{clip_id}.vtt"
-        self._write_srt(srt_path, cues)
-        self._write_vtt(vtt_path, cues)
-        self._write_ass(ass_path, cues, style)
+        # SRT/VTT keep logical line breaks from soft-wrap for readable sidecars
+        wrapped_cues = self._cues_with_soft_wrap(cues, style, aspect)
+        self._write_srt(srt_path, wrapped_cues)
+        self._write_vtt(vtt_path, wrapped_cues)
+        self._write_ass(ass_path, cues, style, aspect_ratio=aspect)
+
+    def _cues_with_soft_wrap(
+        self,
+        cues: list[dict[str, Any]],
+        style: dict[str, Any],
+        aspect_ratio: str | None,
+    ) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for cue in cues:
+            layout = layout_caption_text(
+                str(cue.get("text") or ""), style, aspect_ratio=aspect_ratio
+            )
+            item = dict(cue)
+            item["text"] = layout["wrapped_text"]
+            out.append(item)
+        return out
 
     def _resolve_voice_track(self, clip_id: str, track_id: str | None) -> Any | None:
         tracks = self._tracks.list_for_clip(clip_id)
@@ -869,16 +890,29 @@ class SubtitleService:
             lines.append("")
         path.write_text("\n".join(lines), encoding="utf-8")
 
-    def _write_ass(self, path: Path, cues: list[dict[str, Any]], style: dict[str, Any]) -> None:
+    def _write_ass(
+        self,
+        path: Path,
+        cues: list[dict[str, Any]],
+        style: dict[str, Any],
+        *,
+        aspect_ratio: str | None = None,
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         style = normalize_style(style)
+        play_x, play_y = play_res_for_aspect(aspect_ratio)
+        # Scale legacy max_width (authored for 1080-wide) when canvas is wider/narrower
+        if style.get("max_width_norm") is None and style.get("max_width") is not None:
+            try:
+                style["max_width_norm"] = float(style["max_width"]) / float(PLAY_RES_X)
+            except (TypeError, ValueError, ZeroDivisionError):
+                style["max_width_norm"] = 0.92
         bold = 1 if style.get("bold") or int(style.get("font_weight") or 400) >= 600 else 0
         italic = 1 if style.get("italic") else 0
         outline = int(style.get("outline", 3))
         shadow = int(style.get("shadow", 0))
         border_style = int(style.get("border_style", 1))
         if float(style.get("background_opacity") or 0) > 0.05 and border_style == 1:
-            # Prefer opaque box when background opacity is set
             border_style = 3
         primary = apply_text_opacity(
             str(style.get("primary_colour") or "&H00FFFFFF"),
@@ -889,25 +923,27 @@ class SubtitleService:
             float(style.get("background_opacity", 0.0)),
         )
         spacing = float(style.get("letter_spacing") or 0.0)
-        margin_l = int(style.get("margin_l", 40))
-        margin_r = int(style.get("margin_r", 40))
-        margin_v = int(style.get("margin_v", 80))
-        max_width = int(style.get("max_width") or PLAY_RES_X)
-        # Derive side margins from max_width when centered-ish
-        if max_width < PLAY_RES_X:
-            side = max(0, (PLAY_RES_X - max_width) // 2)
+        # Sample layout for margins/box (text length varies per cue; margins from style)
+        sample = layout_caption_text("", style, aspect_ratio=aspect_ratio)
+        margin_l = int(round(sample["margin_l"]))
+        margin_r = int(round(sample["margin_r"]))
+        margin_v = int(round(sample["margin_v"]))
+        # Side margins enforce max box width when not using \pos
+        box_w = float(sample["box_width"])
+        side = max(0, int(round((play_x - box_w) / 2)))
+        if int(style.get("alignment", 2)) in {2, 5, 8}:
             margin_l = max(margin_l, side)
             margin_r = max(margin_r, side)
-        pad = int(style.get("padding") or 0)
-        if pad:
-            margin_l = max(0, margin_l - pad)
-            margin_r = max(0, margin_r - pad)
+        else:
+            # Keep user margins but never exceed canvas-safe inset
+            margin_l = max(margin_l, int(round(sample["inset"])))
+            margin_r = max(margin_r, int(round(sample["inset"])))
 
         header = f"""[Script Info]
 ScriptType: v4.00+
-PlayResX: {PLAY_RES_X}
-PlayResY: {PLAY_RES_Y}
-WrapStyle: 0
+PlayResX: {play_x}
+PlayResY: {play_y}
+WrapStyle: 2
 ScaledBorderAndShadow: yes
 
 [V4+ Styles]
@@ -917,20 +953,21 @@ Style: Default,{style.get('font_name','Arial')},{int(style.get('font_size',48))}
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-        pos_x = style.get("pos_x")
-        pos_y = style.get("pos_y")
         anim_in = str(style.get("animation_in") or "none")
         anim_out = str(style.get("animation_out") or "none")
         anim_dur = float(style.get("animation_duration") or 0.25)
         events = []
         for cue in cues:
+            raw = str(cue.get("text") or "")
+            layout = layout_caption_text(raw, style, aspect_ratio=aspect_ratio)
+            # Soft-wrap with explicit \\N so libass cannot overflow when \\pos is set
             text = self._render_ass_text(
-                str(cue.get("text") or ""), cue.get("overrides") or [], style
+                layout["wrapped_text"], cue.get("overrides") or [], style
             )
-            tags: list[str] = []
+            tags: list[str] = [r"\q2"]  # no extra wrap — we own line breaks
+            pos_x, pos_y = layout["pos_x"], layout["pos_y"]
             if pos_x is not None and pos_y is not None:
                 tags.append(f"\\pos({float(pos_x):.1f},{float(pos_y):.1f})")
-            # Simple fade in/out mapped from animation settings
             cue_dur = max(0.05, float(cue.get("end") or 0) - float(cue.get("start") or 0))
             fade_in_ms = int(anim_dur * 1000) if anim_in in {"fade", "pop"} else 0
             fade_out_ms = int(anim_dur * 1000) if anim_out in {"fade", "pop"} else 0
@@ -940,7 +977,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 tags.append(f"\\fad({fade_in_ms},{fade_out_ms})")
             if anim_in == "pop":
                 tags.append(r"\t(0,180,\fscx110\fscy110)\t(180,280,\fscx100\fscy100)")
-            prefix = f"{{{''.join(tags)}}}" if tags else ""
+            prefix = f"{{{''.join(tags)}}}"
             events.append(
                 "Dialogue: 0,"
                 f"{self._format_ass_ts(float(cue['start']))},"

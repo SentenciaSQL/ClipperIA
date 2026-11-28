@@ -712,6 +712,7 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                                               : _cues.first)['text']
                                           ?.toString() ??
                                           '',
+                                      aspectRatio: _aspect,
                                       style: _captionStyle.isNotEmpty
                                           ? _captionStyle
                                           : {
@@ -721,6 +722,7 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                                               'text_opacity': 1.0,
                                               'alignment': 2,
                                               'margin_v': 80,
+                                              'max_width_norm': 0.92,
                                             },
                                       selected: _captionSelected,
                                       onSelect: () => setState(() {
@@ -865,7 +867,14 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
             DropdownMenuItem(value: '16:9', child: Text('16:9')),
             DropdownMenuItem(value: '1:1', child: Text('1:1')),
           ],
-          onChanged: (v) => setState(() => _aspect = v ?? '9:16'),
+          onChanged: (v) async {
+            final next = v ?? '9:16';
+            setState(() => _aspect = next);
+            // Re-bake ASS with aspect-aware PlayRes / wrap when captions exist
+            if (_subtitleId != null && _cues.isNotEmpty) {
+              await _persistCaptionStyle();
+            }
+          },
         ),
         Text('Zoom ${_zoom.toStringAsFixed(2)}x'),
         Slider(
