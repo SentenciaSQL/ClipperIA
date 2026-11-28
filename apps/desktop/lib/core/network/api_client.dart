@@ -219,6 +219,17 @@ class ApiClient {
     return response.data ?? <String, dynamic>{};
   }
 
+  Future<void> deleteHighlight(String highlightId) async {
+    await _dio.delete('/highlights/$highlightId');
+  }
+
+  Future<Map<String, dynamic>> clearHighlightsForMedia(String mediaId) async {
+    final response = await _dio.delete<Map<String, dynamic>>(
+      '/media/$mediaId/highlights',
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
   Future<List<Map<String, dynamic>>> listJobs({int limit = 50}) async {
     final response = await _dio.get<List<dynamic>>(
       '/jobs',

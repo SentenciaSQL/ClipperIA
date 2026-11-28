@@ -157,6 +157,9 @@ class MediaService:
         return self._serialize(self._repo.save(asset))
 
     def delete_media(self, asset_id: str, *, delete_files: bool = True) -> None:
+        from app.repositories.clip_repository import ClipRepository
+        from app.services.clip_service import ClipService
+
         asset = self._repo.get(asset_id)
         if asset is None:
             raise LookupError("Media asset not found")
@@ -164,6 +167,12 @@ class MediaService:
         file_path = Path(asset.file_path)
         thumb = Path(asset.thumbnail_path) if asset.thumbnail_path else None
         managed = bool((asset.metadata_json or {}).get("managed_copy", True))
+
+        # Remove derived clips/exports (and their files) before cascading the media row
+        clips = ClipRepository(self._db).list(media_asset_id=asset_id)
+        clip_service = ClipService(self._db, settings=self._settings)
+        for clip in clips:
+            clip_service.delete_clip(clip.id, delete_files=delete_files)
 
         self._repo.delete(asset)
 

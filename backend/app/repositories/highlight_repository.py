@@ -33,6 +33,10 @@ class HighlightRepository:
         )
         return list(self._db.scalars(stmt).all())
 
+    def delete(self, row: Highlight) -> None:
+        self._db.delete(row)
+        self._db.commit()
+
     def delete_for_media(self, media_asset_id: str) -> int:
         rows = self.list_for_media(media_asset_id)
         for row in rows:

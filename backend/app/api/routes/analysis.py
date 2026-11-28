@@ -94,3 +94,19 @@ def update_highlight(
         return HighlightService(db).update_status(highlight_id, body.status)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/highlights/{highlight_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_highlight(highlight_id: str, db: Session = Depends(get_db)) -> None:
+    try:
+        HighlightService(db).delete_highlight(highlight_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/media/{media_asset_id}/highlights")
+def clear_highlights(media_asset_id: str, db: Session = Depends(get_db)) -> dict:
+    try:
+        return HighlightService(db).clear_for_media(media_asset_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

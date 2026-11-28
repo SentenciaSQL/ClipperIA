@@ -7,6 +7,9 @@ import '../../../core/models/media_asset.dart';
 import '../../../core/services/backend_connection.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/section_header.dart';
+import '../../exports/presentation/exports_page.dart'
+    show clipsProvider, exportsProvider;
+import '../../highlights/presentation/highlights_page.dart' show highlightsProvider;
 import 'video_library_providers.dart';
 
 class VideoLibraryPage extends ConsumerStatefulWidget {
@@ -31,6 +34,9 @@ class _VideoLibraryPageState extends ConsumerState<VideoLibraryPage> {
     ref.invalidate(mediaListProvider);
     ref.invalidate(projectsProvider);
     ref.invalidate(dashboardOverviewProvider);
+    ref.invalidate(highlightsProvider);
+    ref.invalidate(clipsProvider);
+    ref.invalidate(exportsProvider);
   }
 
   Future<void> _importVideos() async {
@@ -188,7 +194,9 @@ class _VideoLibraryPageState extends ConsumerState<VideoLibraryPage> {
         backgroundColor: AppTheme.surface,
         title: const Text('Remove from library'),
         content: Text(
-          'Remove "${asset.originalFilename}"?\nManaged copies and thumbnails will be deleted. Source files outside the library are not modified.',
+          'Remove "${asset.originalFilename}"?\n'
+          'Managed copies, thumbnails, AI highlights, clips and exports for this video will be deleted. '
+          'Source files outside the library are not modified.',
         ),
         actions: [
           TextButton(

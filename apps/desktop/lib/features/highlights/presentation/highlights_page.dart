@@ -104,6 +104,81 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
     }
   }
 
+  Future<void> _deleteHighlight(Map<String, dynamic> item) async {
+    final start = (item['start_seconds'] as num?)?.toStringAsFixed(1) ?? '?';
+    final end = (item['end_seconds'] as num?)?.toStringAsFixed(1) ?? '?';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete highlight'),
+        content: Text('Delete highlight $start→${end}s from the list?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() {
+      _updatingId = item['id'] as String;
+      _message = 'Deleting highlight…';
+    });
+    try {
+      await ref.read(apiClientProvider).deleteHighlight(item['id'] as String);
+      ref.invalidate(highlightsProvider);
+      if (!mounted) return;
+      setState(() => _message = 'Highlight deleted.');
+    } catch (error) {
+      setState(() => _message = 'Delete failed: $error');
+    } finally {
+      if (mounted) setState(() => _updatingId = null);
+    }
+  }
+
+  Future<void> _clearHighlightsForMedia(String mediaId, String label) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Clear highlights'),
+        content: Text('Delete all AI highlights for "$label"?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Clear all'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() {
+      _busy = true;
+      _message = 'Clearing highlights…';
+    });
+    try {
+      final result =
+          await ref.read(apiClientProvider).clearHighlightsForMedia(mediaId);
+      ref.invalidate(highlightsProvider);
+      if (!mounted) return;
+      setState(() => _message = 'Cleared ${result['deleted'] ?? 0} highlight(s).');
+    } catch (error) {
+      setState(() => _message = 'Clear failed: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Color _statusColor(String status) {
     switch (status) {
       case 'accepted':
@@ -165,6 +240,23 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
                   },
                   icon: const Icon(Icons.refresh),
                   label: const Text('Refresh'),
+                ),
+                media.when(
+                  data: (items) {
+                    if (items.isEmpty) return const SizedBox.shrink();
+                    return OutlinedButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _clearHighlightsForMedia(
+                                items.first.id,
+                                items.first.originalFilename,
+                              ),
+                      icon: const Icon(Icons.delete_sweep_outlined),
+                      label: const Text('Clear highlights (latest video)'),
+                    );
+                  },
+                  loading: () => const SizedBox.shrink(),
+                  error: (_, __) => const SizedBox.shrink(),
                 ),
               ],
             ),
@@ -275,6 +367,16 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
                                 Text(
                                   '${(item['start_seconds'] as num?)?.toStringAsFixed(1)}s → ${(item['end_seconds'] as num?)?.toStringAsFixed(1)}s',
                                   style: const TextStyle(color: AppTheme.textSecondary),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete highlight',
+                                  onPressed: isUpdating
+                                      ? null
+                                      : () => _deleteHighlight(item),
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 20,
+                                  ),
                                 ),
                               ],
                             ),
