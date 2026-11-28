@@ -88,6 +88,75 @@ class _ExportsPageState extends ConsumerState<ExportsPage> {
     }
   }
 
+  Future<void> _deleteClip(Map<String, dynamic> clip) async {
+    final title = clip['title']?.toString() ?? 'this clip';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete clip'),
+        content: Text(
+          'Delete "$title"?\nRendered files, captions, audio tracks and related exports will be removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(apiClientProvider).deleteClip(clip['id'] as String);
+      setState(() => _message = 'Clip deleted.');
+      ref.invalidate(clipsProvider);
+      ref.invalidate(exportsProvider);
+    } catch (error) {
+      setState(() => _message = 'Delete clip failed: $error');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteExport(Map<String, dynamic> item) async {
+    final label = '${item['preset']} · ${item['resolution'] ?? item['id']}';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete export'),
+        content: Text('Delete export "$label" and its file on disk?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(apiClientProvider).deleteExport(item['id'] as String);
+      setState(() => _message = 'Export deleted.');
+      ref.invalidate(exportsProvider);
+    } catch (error) {
+      setState(() => _message = 'Delete export failed: $error');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final backend = ref.watch(backendConnectionProvider);
@@ -259,6 +328,15 @@ class _ExportsPageState extends ConsumerState<ExportsPage> {
                                             : () => _export(clip['id'] as String),
                                         child: const Text('Export'),
                                       ),
+                                      IconButton(
+                                        tooltip: 'Delete clip',
+                                        onPressed:
+                                            _busy ? null : () => _deleteClip(clip),
+                                        icon: const Icon(
+                                          Icons.delete_outline,
+                                          size: 20,
+                                        ),
+                                      ),
                                     ],
                                   ),
                                   if (path != null && path.isNotEmpty) ...[
@@ -304,9 +382,27 @@ class _ExportsPageState extends ConsumerState<ExportsPage> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      '${item['preset']} · ${item['resolution']}',
-                                      style: const TextStyle(fontWeight: FontWeight.w600),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '${item['preset']} · ${item['resolution']}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Delete export',
+                                          onPressed: _busy
+                                              ? null
+                                              : () => _deleteExport(item),
+                                          icon: const Icon(
+                                            Icons.delete_outline,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                     Text(
                                       '${item['status']} · ${item['id']}',

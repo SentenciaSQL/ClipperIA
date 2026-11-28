@@ -33,6 +33,17 @@ class ExportService:
         row = self._clips.get_export(export_id)
         return ClipRepository.serialize_export(row) if row else None
 
+    def delete_export(self, export_id: str, *, delete_files: bool = True) -> None:
+        from app.media.storage import delete_asset_files
+
+        row = self._clips.get_export(export_id)
+        if row is None:
+            raise LookupError("Export not found")
+        file_path = Path(row.file_path) if row.file_path else None
+        self._clips.delete_export(row)
+        if delete_files and file_path is not None:
+            delete_asset_files([file_path])
+
     def enqueue(
         self,
         clip_id: str,

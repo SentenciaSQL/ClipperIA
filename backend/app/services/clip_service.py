@@ -102,6 +102,44 @@ class ClipService:
             raise ValueError("end_seconds must be greater than start_seconds")
         return ClipRepository.serialize_clip(self._clips.save(clip))
 
+    def delete_clip(self, clip_id: str, *, delete_files: bool = True) -> None:
+        """Remove a clip and related DB rows; optionally delete generated files."""
+        from app.media.storage import delete_asset_files
+        from app.repositories.audio_track_repository import AudioTrackRepository
+
+        clip = self._clips.get(clip_id)
+        if clip is None:
+            raise LookupError("Clip not found")
+
+        paths: list[Path | None] = []
+        if delete_files:
+            paths.append(Path(clip.file_path) if clip.file_path else None)
+            for version in self._clips.list_versions(clip_id):
+                paths.append(Path(version.file_path) if version.file_path else None)
+            for export in self._clips.list_exports(clip_id=clip_id):
+                paths.append(Path(export.file_path) if export.file_path else None)
+            for sub in self._clips.list_subtitles(clip_id):
+                if sub.file_path:
+                    paths.append(Path(sub.file_path))
+            # Sidecar caption files written by SubtitleService
+            for ext in (".srt", ".ass", ".vtt"):
+                paths.append(self._settings.subtitles_dir / f"{clip_id}{ext}")
+            for track in AudioTrackRepository(self._db).list_for_clip(clip_id):
+                if track.kind != "original" and track.file_path:
+                    paths.append(Path(track.file_path))
+            paths.append(self._settings.cache_dir / "audio_imports" / clip_id)
+            paths.append(self._settings.cache_dir / "demucs" / clip_id)
+            caption_audio = self._settings.cache_dir / "caption_audio"
+            if caption_audio.is_dir():
+                for name in caption_audio.iterdir():
+                    if name.name.startswith(f"clip-{clip_id}"):
+                        paths.append(name)
+
+        self._clips.delete(clip)
+
+        if delete_files:
+            delete_asset_files(paths)
+
     def enqueue_generate_from_highlights(
         self,
         media_asset_id: str,

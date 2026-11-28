@@ -97,6 +97,10 @@ class ClipRepository:
         self._db.refresh(row)
         return row
 
+    def delete_export(self, row: Export) -> None:
+        self._db.delete(row)
+        self._db.commit()
+
     @staticmethod
     def serialize_clip(row: Clip) -> dict[str, Any]:
         return {
