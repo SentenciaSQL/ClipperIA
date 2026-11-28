@@ -46,6 +46,19 @@ class HighlightService:
         row.status = status
         return HighlightRepository.serialize(self._highlights.save(row))
 
+    def delete_highlight(self, highlight_id: str) -> None:
+        row = self._highlights.get(highlight_id)
+        if row is None:
+            raise LookupError("Highlight not found")
+        self._highlights.delete(row)
+
+    def clear_for_media(self, media_asset_id: str) -> dict[str, Any]:
+        asset = self._media.get(media_asset_id)
+        if asset is None:
+            raise LookupError("Media asset not found")
+        deleted = self._highlights.delete_for_media(media_asset_id)
+        return {"media_asset_id": media_asset_id, "deleted": deleted}
+
     def enqueue(self, media_asset_id: str) -> dict[str, Any]:
         asset = self._media.get(media_asset_id)
         if asset is None:
