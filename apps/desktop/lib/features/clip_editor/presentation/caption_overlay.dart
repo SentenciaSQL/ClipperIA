@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
+import 'caption_layout.dart';
 import 'caption_style_preview.dart';
 
 /// Draggable caption layer drawn ABOVE the video Opacity layer.
-/// Uses PlayRes 1080×1920 normalized coordinates to match ASS export.
+/// Soft-wrap + safe bounds mirror backend `caption_layout.py` / ASS export.
 class CaptionOverlayLayer extends StatelessWidget {
   const CaptionOverlayLayer({
     super.key,
@@ -13,8 +14,7 @@ class CaptionOverlayLayer extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     required this.onStyleChanged,
-    this.playResX = 1080,
-    this.playResY = 1920,
+    this.aspectRatio = '9:16',
   });
 
   final String text;
@@ -22,8 +22,7 @@ class CaptionOverlayLayer extends StatelessWidget {
   final bool selected;
   final VoidCallback onSelect;
   final ValueChanged<Map<String, dynamic>> onStyleChanged;
-  final double playResX;
-  final double playResY;
+  final String aspectRatio;
 
   @override
   Widget build(BuildContext context) {
@@ -33,44 +32,57 @@ class CaptionOverlayLayer extends StatelessWidget {
         final h = constraints.maxHeight;
         if (w <= 0 || h <= 0) return const SizedBox.shrink();
 
+        final layout = CaptionLayout.layout(
+          text,
+          style,
+          aspectRatio: aspectRatio,
+        );
+        final playResX = layout.playResX;
+        final playResY = layout.playResY;
+        final scaleX = w / playResX;
+        final scaleY = h / playResY;
+
         final alignment = (style['alignment'] as num?)?.toInt() ?? 2;
         final marginV = (style['margin_v'] as num?)?.toDouble() ?? 80;
         final marginL = (style['margin_l'] as num?)?.toDouble() ?? 40;
         final marginR = (style['margin_r'] as num?)?.toDouble() ?? 40;
-        final maxWidthPx = (style['max_width'] as num?)?.toDouble() ?? playResX;
-        final boxWidth = (maxWidthPx / playResX * w).clamp(80.0, w);
+        final inset = layout.inset;
+        final boxWidth = (layout.boxWidth * scaleX).clamp(40.0, w - 2);
 
         double left;
         double top;
-        final posX = style['pos_x'];
-        final posY = style['pos_y'];
-        if (posX is num && posY is num) {
-          left = (posX.toDouble() / playResX * w) - boxWidth / 2;
-          top = posY.toDouble() / playResY * h;
+        if (layout.posX != null && layout.posY != null) {
+          left = layout.posX! * scaleX - boxWidth / 2;
+          top = layout.posY! * scaleY;
         } else {
-          // ASS alignment → approximate placement
           final xFrac = switch (alignment) {
-            1 || 4 || 7 => marginL / playResX,
-            3 || 6 || 9 => 1.0 - (marginR / playResX) - (boxWidth / w),
+            1 || 4 || 7 => (marginL + inset) / playResX,
+            3 || 6 || 9 =>
+              1.0 - ((marginR + inset) / playResX) - (boxWidth / w),
             _ => (w - boxWidth) / 2 / w,
           };
           left = xFrac * w;
           final fromBottom = alignment <= 3;
           final fromTop = alignment >= 7;
+          final boxHeightScreen = layout.boxHeight * scaleY;
           if (fromTop) {
-            top = marginV / playResY * h;
+            top = (marginV + inset) / playResY * h;
           } else if (fromBottom) {
-            top = h - (marginV / playResY * h) - 48;
+            top = h - ((marginV + inset) / playResY * h) - boxHeightScreen;
           } else {
-            top = h / 2 - 24;
+            top = (h - boxHeightScreen) / 2;
           }
         }
 
-        left = left.clamp(0.0, w - boxWidth);
-        top = top.clamp(0.0, h - 40);
+        final safePad = inset * scaleX;
+        left = left.clamp(safePad, (w - boxWidth - safePad).clamp(0.0, w));
+        top = top.clamp(
+          safePad,
+          (h - layout.boxHeight * scaleY - safePad).clamp(0.0, h),
+        );
 
         final fontSize =
-            ((style['font_size'] as num?)?.toDouble() ?? 48) / playResY * h;
+            ((style['font_size'] as num?)?.toDouble() ?? 48) * scaleY;
         final bold = style['bold'] == true ||
             style['bold'] == 1 ||
             ((style['font_weight'] as num?)?.toInt() ?? 400) >= 600;
@@ -89,7 +101,8 @@ class CaptionOverlayLayer extends StatelessWidget {
           fallback: Colors.black54,
         );
         final bgOpacity =
-            ((style['background_opacity'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+            ((style['background_opacity'] as num?)?.toDouble() ?? 0)
+                .clamp(0.0, 1.0);
         final outline = (style['outline'] as num?)?.toDouble() ?? 0;
         final shadow = (style['shadow'] as num?)?.toDouble() ?? 0;
         final borderStyle = (style['border_style'] as num?)?.toInt() ?? 1;
@@ -98,7 +111,7 @@ class CaptionOverlayLayer extends StatelessWidget {
 
         final shadows = <Shadow>[];
         if (outline > 0) {
-          final o = outline.clamp(1.0, 4.0).toDouble();
+          final o = (outline * scaleY).clamp(1.0, 6.0);
           for (final dx in <double>[-o, 0.0, o]) {
             for (final dy in <double>[-o, 0.0, o]) {
               if (dx == 0 && dy == 0) continue;
@@ -107,10 +120,11 @@ class CaptionOverlayLayer extends StatelessWidget {
           }
         }
         if (shadow > 0) {
+          final s = shadow * scaleY;
           shadows.add(
             Shadow(
-              offset: Offset(shadow, shadow),
-              blurRadius: shadow,
+              offset: Offset(s, s),
+              blurRadius: s,
               color: Colors.black.withOpacity(0.75),
             ),
           );
@@ -121,6 +135,13 @@ class CaptionOverlayLayer extends StatelessWidget {
           boxColor = back.withOpacity(bgOpacity == 0 ? 0.45 : bgOpacity);
         }
 
+        final wrapped = layout.wrappedText;
+        final textAlign = switch (alignment) {
+          1 || 4 || 7 => TextAlign.left,
+          3 || 6 || 9 => TextAlign.right,
+          _ => TextAlign.center,
+        };
+
         return Stack(
           children: [
             Positioned(
@@ -130,19 +151,34 @@ class CaptionOverlayLayer extends StatelessWidget {
               child: GestureDetector(
                 onTap: onSelect,
                 onPanUpdate: (details) {
-                  final nx = ((left + boxWidth / 2 + details.delta.dx) / w)
-                      .clamp(0.0, 1.0);
-                  final ny = ((top + details.delta.dy) / h).clamp(0.0, 1.0);
-                  onStyleChanged({
+                  final centerX = left + boxWidth / 2 + details.delta.dx;
+                  final newTop = top + details.delta.dy;
+                  var nx = (centerX / w).clamp(0.0, 1.0);
+                  var ny = (newTop / h).clamp(0.0, 1.0);
+                  final nextStyle = <String, dynamic>{
                     ...style,
                     'pos_x': nx * playResX,
                     'pos_y': ny * playResY,
                     'pos_x_norm': nx,
                     'pos_y_norm': ny,
+                  };
+                  final clamped = CaptionLayout.layout(
+                    text,
+                    nextStyle,
+                    aspectRatio: aspectRatio,
+                  );
+                  onStyleChanged({
+                    ...nextStyle,
+                    if (clamped.posX != null) 'pos_x': clamped.posX,
+                    if (clamped.posY != null) 'pos_y': clamped.posY,
+                    if (clamped.posX != null)
+                      'pos_x_norm': clamped.posX! / playResX,
+                    if (clamped.posY != null)
+                      'pos_y_norm': clamped.posY! / playResY,
                   });
                 },
                 child: Container(
-                  padding: EdgeInsets.all(pad / playResY * h),
+                  padding: EdgeInsets.all(pad * scaleY),
                   decoration: BoxDecoration(
                     color: boxColor,
                     borderRadius: BorderRadius.circular(radius),
@@ -151,18 +187,20 @@ class CaptionOverlayLayer extends StatelessWidget {
                         : null,
                   ),
                   child: Text(
-                    text,
-                    textAlign: TextAlign.center,
-                    maxLines: (style['max_lines'] as num?)?.toInt() ?? 3,
-                    overflow: TextOverflow.ellipsis,
+                    wrapped,
+                    textAlign: textAlign,
+                    softWrap: true,
+                    // No ellipsis — width is constrained; wrap owns overflow.
+                    overflow: TextOverflow.visible,
                     style: TextStyle(
                       fontFamily: style['font_name']?.toString(),
-                      fontSize: fontSize.clamp(10.0, 64.0),
+                      fontSize: fontSize.clamp(8.0, 200.0),
                       fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
                       fontStyle: italic ? FontStyle.italic : FontStyle.normal,
                       letterSpacing:
                           (style['letter_spacing'] as num?)?.toDouble(),
-                      height: (style['line_spacing'] as num?)?.toDouble() ?? 1.15,
+                      height:
+                          (style['line_spacing'] as num?)?.toDouble() ?? 1.15,
                       color: primary,
                       shadows: shadows,
                     ),
