@@ -91,6 +91,18 @@ def update_clip(clip_id: str, body: ClipUpdateRequest, db: Session = Depends(get
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.delete("/clips/{clip_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_clip(
+    clip_id: str,
+    delete_files: bool = Query(default=True),
+    db: Session = Depends(get_db),
+) -> None:
+    try:
+        ClipService(db).delete_clip(clip_id, delete_files=delete_files)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.post("/clips/generate", status_code=status.HTTP_202_ACCEPTED)
 def generate_clips(body: GenerateClipsRequest, db: Session = Depends(get_db)) -> dict:
     try:
@@ -221,6 +233,18 @@ def get_export(export_id: str, db: Session = Depends(get_db)) -> dict:
     if row is None:
         raise HTTPException(status_code=404, detail="Export not found")
     return row
+
+
+@router.delete("/exports/{export_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_export(
+    export_id: str,
+    delete_files: bool = Query(default=True),
+    db: Session = Depends(get_db),
+) -> None:
+    try:
+        ExportService(db).delete_export(export_id, delete_files=delete_files)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.get("/exports/{export_id}/download")

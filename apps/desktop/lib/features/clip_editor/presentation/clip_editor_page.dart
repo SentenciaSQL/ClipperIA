@@ -184,6 +184,49 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
     }
   }
 
+  Future<void> _deleteClip(Map<String, dynamic> clip) async {
+    final title = clip['title']?.toString() ?? 'this clip';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete clip'),
+        content: Text(
+          'Delete "$title"?\nRendered files, captions, audio tracks and related exports will be removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(apiClientProvider).deleteClip(clip['id'] as String);
+      setState(() {
+        _selectedClipId = null;
+        _clipDetail = null;
+        _editorState = null;
+        _tracks = [];
+        _cues = [];
+        _message = 'Clip deleted.';
+      });
+      ref.invalidate(clipsProvider);
+      ref.invalidate(exportsProvider);
+    } catch (error) {
+      setState(() => _message = 'Delete clip failed: $error');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
   Map<String, dynamic> _flattenPresets(Map<String, dynamic> payload) {
     if (payload.containsKey('all') && payload['all'] is Map) {
       return {
@@ -649,19 +692,45 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                     style: TextStyle(color: AppTheme.textSecondary),
                   );
                 }
-                return DropdownButton<String>(
-                  value: _selectedClipId,
-                  hint: const Text('Select clip'),
-                  items: [
-                    for (final clip in items)
-                      DropdownMenuItem(
-                        value: clip['id'] as String,
-                        child: Text(clip['title']?.toString() ?? clip['id']),
+                return Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButton<String>(
+                        isExpanded: true,
+                        value: _selectedClipId,
+                        hint: const Text('Select clip'),
+                        items: [
+                          for (final clip in items)
+                            DropdownMenuItem(
+                              value: clip['id'] as String,
+                              child: Text(
+                                clip['title']?.toString() ?? clip['id'],
+                              ),
+                            ),
+                        ],
+                        onChanged: (id) {
+                          if (id != null) _loadClip(id);
+                        },
+                      ),
+                    ),
+                    if (_selectedClipId != null)
+                      IconButton(
+                        tooltip: 'Delete clip',
+                        onPressed: _busy
+                            ? null
+                            : () {
+                                final clip = items.firstWhere(
+                                  (c) => c['id'] == _selectedClipId,
+                                  orElse: () => {
+                                    'id': _selectedClipId,
+                                    'title': _selectedClipId,
+                                  },
+                                );
+                                _deleteClip(clip);
+                              },
+                        icon: const Icon(Icons.delete_outline, size: 20),
                       ),
                   ],
-                  onChanged: (id) {
-                    if (id != null) _loadClip(id);
-                  },
                 );
               },
               loading: () => const LinearProgressIndicator(),

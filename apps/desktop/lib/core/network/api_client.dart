@@ -362,6 +362,20 @@ class ApiClient {
     return response.data ?? <String, dynamic>{};
   }
 
+  Future<void> deleteClip(String clipId, {bool deleteFiles = true}) async {
+    await _dio.delete(
+      '/clips/$clipId',
+      queryParameters: {'delete_files': deleteFiles},
+    );
+  }
+
+  Future<void> deleteExport(String exportId, {bool deleteFiles = true}) async {
+    await _dio.delete(
+      '/exports/$exportId',
+      queryParameters: {'delete_files': deleteFiles},
+    );
+  }
+
   Future<Map<String, dynamic>> generateClips({
     required String mediaId,
     String aspectRatio = '9:16',
