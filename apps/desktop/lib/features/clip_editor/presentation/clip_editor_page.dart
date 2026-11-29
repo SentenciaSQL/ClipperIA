@@ -542,9 +542,17 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
       final cues = ((subs['content'] as List?) ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
-      final readyMsg = cues.isEmpty
-          ? 'No speech found in this clip window. Try Preview from voice track or another voice source.'
-          : 'Captions ready (${cues.length} cues). Play the video — timed text replaces the sample. Apply style only saves appearance.';
+      String readyMsg;
+      if (cues.isEmpty) {
+        readyMsg =
+            'No speech found in this clip window. Try Preview from voice track or another voice source.';
+      } else {
+        final first = (cues.first['start'] as num?)?.toDouble() ?? 0;
+        final last = (cues.last['end'] as num?)?.toDouble() ?? first;
+        readyMsg =
+            'Captions ready (${cues.length} cues, ${first.toStringAsFixed(1)}s → ${last.toStringAsFixed(1)}s). '
+            'Play the video to preview. If coverage looks short, click Generate captions again.';
+      }
       await _loadClip(_selectedClipId!);
       if (!mounted) return;
       setState(() {
@@ -1688,7 +1696,7 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
           runSpacing: 8,
           children: [
             FilledButton(
-              onPressed: _busy ? null : () => _generateCaptions(),
+              onPressed: _busy ? null : () => _generateCaptions(replace: true),
               child: const Text('Generate captions'),
             ),
             OutlinedButton(
