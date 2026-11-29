@@ -24,6 +24,10 @@ class HighlightStatusRequest(BaseModel):
     status: str = Field(min_length=1, max_length=64)
 
 
+class HighlightBulkDeleteRequest(BaseModel):
+    highlight_ids: list[str] = Field(default_factory=list)
+
+
 @router.get("/ai/providers")
 def ai_providers(db: Session = Depends(get_db)) -> dict:
     llm_status = SemanticAnalysisService(db).provider_status()
@@ -102,6 +106,14 @@ def delete_highlight(highlight_id: str, db: Session = Depends(get_db)) -> None:
         HighlightService(db).delete_highlight(highlight_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/highlights/bulk-delete")
+def bulk_delete_highlights(
+    body: HighlightBulkDeleteRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    return HighlightService(db).delete_many(body.highlight_ids)
 
 
 @router.delete("/media/{media_asset_id}/highlights")

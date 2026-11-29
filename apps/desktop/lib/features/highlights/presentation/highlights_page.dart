@@ -1,15 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/models/media_asset.dart';
 import '../../../core/services/backend_connection.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../shared/widgets/section_header.dart';
 import '../../video_library/presentation/video_library_providers.dart';
 
-final highlightsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final highlightsProvider =
+    FutureProvider.family<List<Map<String, dynamic>>, String?>((ref, mediaId) async {
   final status = ref.watch(backendConnectionProvider);
   if (status.state != BackendConnectionState.connected) return [];
-  return ref.watch(apiClientProvider).listHighlights();
+  return ref.watch(apiClientProvider).listHighlights(mediaId: mediaId);
 });
 
 final jobsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
@@ -29,6 +31,22 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
   String? _message;
   bool _busy = false;
   String? _updatingId;
+  String? _selectedMediaId;
+  final Set<String> _selectedHighlightIds = <String>{};
+
+  void _syncSelectedMedia(List<MediaAsset> items) {
+    if (items.isEmpty) {
+      _selectedMediaId = null;
+      return;
+    }
+    final exists = items.any((m) => m.id == _selectedMediaId);
+    if (!exists) _selectedMediaId = items.first.id;
+  }
+
+  void _refreshHighlights() {
+    ref.invalidate(highlightsProvider(_selectedMediaId));
+    ref.invalidate(jobsProvider);
+  }
 
   Future<void> _runPipeline(String mediaId) async {
     setState(() {
@@ -47,8 +65,7 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
       setState(() => _message = 'Highlight detection queued…');
       await _waitForJobType('detect_highlights');
       setState(() => _message = 'Pipeline completed.');
-      ref.invalidate(highlightsProvider);
-      ref.invalidate(jobsProvider);
+      _refreshHighlights();
     } catch (error) {
       setState(() => _message = 'Pipeline failed: $error');
     } finally {
@@ -82,7 +99,7 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
     });
     try {
       await ref.read(apiClientProvider).updateHighlightStatus(id, status);
-      ref.invalidate(highlightsProvider);
+      _refreshHighlights();
       if (!mounted) return;
       setState(() {
         _message = status == 'accepted'
@@ -131,8 +148,10 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
       _message = 'Deleting highlight…';
     });
     try {
-      await ref.read(apiClientProvider).deleteHighlight(item['id'] as String);
-      ref.invalidate(highlightsProvider);
+      final id = item['id'] as String;
+      await ref.read(apiClientProvider).deleteHighlight(id);
+      _selectedHighlightIds.remove(id);
+      _refreshHighlights();
       if (!mounted) return;
       setState(() => _message = 'Highlight deleted.');
     } catch (error) {
@@ -169,11 +188,53 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
     try {
       final result =
           await ref.read(apiClientProvider).clearHighlightsForMedia(mediaId);
-      ref.invalidate(highlightsProvider);
+      _selectedHighlightIds.clear();
+      _refreshHighlights();
       if (!mounted) return;
       setState(() => _message = 'Cleared ${result['deleted'] ?? 0} highlight(s).');
     } catch (error) {
       setState(() => _message = 'Clear failed: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteSelectedHighlights() async {
+    if (_selectedHighlightIds.isEmpty) return;
+    final count = _selectedHighlightIds.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete selected highlights'),
+        content: Text('Delete $count selected highlight(s)?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete selected'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() {
+      _busy = true;
+      _message = 'Deleting selected highlights…';
+    });
+    try {
+      final result = await ref
+          .read(apiClientProvider)
+          .deleteHighlightsBulk(_selectedHighlightIds.toList(growable: false));
+      _selectedHighlightIds.clear();
+      _refreshHighlights();
+      if (!mounted) return;
+      setState(() => _message = 'Deleted ${result['deleted'] ?? 0} highlight(s).');
+    } catch (error) {
+      setState(() => _message = 'Bulk delete failed: $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -193,7 +254,7 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
   @override
   Widget build(BuildContext context) {
     final backend = ref.watch(backendConnectionProvider);
-    final highlights = ref.watch(highlightsProvider);
+    final highlights = ref.watch(highlightsProvider(_selectedMediaId));
     final media = ref.watch(mediaListProvider);
     final jobs = ref.watch(jobsProvider);
 
@@ -220,13 +281,61 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
                     if (items.isEmpty) {
                       return const Text('Import a video in Video Library first.');
                     }
+                    _syncSelectedMedia(items);
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Video:'),
+                        const SizedBox(width: 8),
+                        DropdownButton<String>(
+                          value: _selectedMediaId,
+                          items: [
+                            for (final item in items)
+                              DropdownMenuItem(
+                                value: item.id,
+                                child: SizedBox(
+                                  width: 320,
+                                  child: Text(
+                                    item.originalFilename,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          onChanged: _busy
+                              ? null
+                              : (id) {
+                                  if (id == null) return;
+                                  setState(() {
+                                    _selectedMediaId = id;
+                                    _selectedHighlightIds.clear();
+                                  });
+                                  _refreshHighlights();
+                                },
+                        ),
+                      ],
+                    );
+                  },
+                  loading: () => const CircularProgressIndicator(),
+                  error: (e, _) => Text('$e'),
+                ),
+                media.when(
+                  data: (items) {
+                    if (items.isEmpty) {
+                      return const SizedBox.shrink();
+                    }
+                    _syncSelectedMedia(items);
+                    final selected = items.firstWhere(
+                      (m) => m.id == _selectedMediaId,
+                      orElse: () => items.first,
+                    );
                     return FilledButton.icon(
-                      onPressed: _busy ? null : () => _runPipeline(items.first.id),
+                      onPressed: _busy ? null : () => _runPipeline(selected.id),
                       icon: const Icon(Icons.auto_awesome),
                       label: Text(
                         _busy
                             ? 'Processing…'
-                            : 'Analyze latest import (${items.first.originalFilename})',
+                            : 'Analyze selected video (${selected.originalFilename})',
                       ),
                     );
                   },
@@ -234,29 +343,38 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
                   error: (e, _) => Text('$e'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: () {
-                    ref.invalidate(highlightsProvider);
-                    ref.invalidate(jobsProvider);
-                  },
+                  onPressed: _refreshHighlights,
                   icon: const Icon(Icons.refresh),
                   label: const Text('Refresh'),
                 ),
                 media.when(
                   data: (items) {
                     if (items.isEmpty) return const SizedBox.shrink();
+                    _syncSelectedMedia(items);
+                    final selected = items.firstWhere(
+                      (m) => m.id == _selectedMediaId,
+                      orElse: () => items.first,
+                    );
                     return OutlinedButton.icon(
                       onPressed: _busy
                           ? null
                           : () => _clearHighlightsForMedia(
-                                items.first.id,
-                                items.first.originalFilename,
+                                selected.id,
+                                selected.originalFilename,
                               ),
                       icon: const Icon(Icons.delete_sweep_outlined),
-                      label: const Text('Clear highlights (latest video)'),
+                      label: const Text('Clear all highlights (selected video)'),
                     );
                   },
                   loading: () => const SizedBox.shrink(),
                   error: (_, __) => const SizedBox.shrink(),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy || _selectedHighlightIds.isEmpty
+                      ? null
+                      : _deleteSelectedHighlights,
+                  icon: const Icon(Icons.delete_outline),
+                  label: Text('Delete selected (${_selectedHighlightIds.length})'),
                 ),
               ],
             ),
@@ -298,6 +416,11 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
             Expanded(
               child: highlights.when(
                 data: (items) {
+                  final ids = items
+                      .map((item) => item['id']?.toString())
+                      .whereType<String>()
+                      .toSet();
+                  _selectedHighlightIds.removeWhere((id) => !ids.contains(id));
                   if (items.isEmpty) {
                     return const Center(
                       child: Text(
@@ -311,11 +434,13 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
                       final item = items[index];
+                      final id = item['id'] as String;
                       final reasons = (item['detection_reasons'] as List?) ?? [];
                       final status = (item['status']?.toString() ?? 'detected').toLowerCase();
                       final isAccepted = status == 'accepted';
                       final isRejected = status == 'rejected';
-                      final isUpdating = _updatingId == item['id'];
+                      final isUpdating = _updatingId == id;
+                      final isSelected = _selectedHighlightIds.contains(id);
                       final borderColor = isAccepted
                           ? AppTheme.accent.withOpacity(0.7)
                           : isRejected
@@ -339,6 +464,21 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
                                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                                         fontWeight: FontWeight.w700,
                                       ),
+                                ),
+                                const SizedBox(width: 6),
+                                Checkbox(
+                                  value: isSelected,
+                                  onChanged: isUpdating || _busy
+                                      ? null
+                                      : (value) {
+                                          setState(() {
+                                            if (value == true) {
+                                              _selectedHighlightIds.add(id);
+                                            } else {
+                                              _selectedHighlightIds.remove(id);
+                                            }
+                                          });
+                                        },
                                 ),
                                 const SizedBox(width: 10),
                                 Container(

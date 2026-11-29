@@ -44,6 +44,15 @@ class HighlightRepository:
         self._db.commit()
         return len(rows)
 
+    def delete_many(self, highlight_ids: list[str]) -> int:
+        if not highlight_ids:
+            return 0
+        rows = [row for row in (self.get(hid) for hid in highlight_ids) if row is not None]
+        for row in rows:
+            self._db.delete(row)
+        self._db.commit()
+        return len(rows)
+
     def create(self, **kwargs: Any) -> Highlight:
         row = Highlight(**kwargs)
         self._db.add(row)
