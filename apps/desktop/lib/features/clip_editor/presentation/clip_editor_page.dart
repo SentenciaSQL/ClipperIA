@@ -745,7 +745,8 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
               data: (items) {
                 if (items.isEmpty) {
                   return const Text(
-                    'No clips yet. Generate clips in Export Center first.',
+                    'No clips yet. Clip Editor lists generated clips, not Video Library imports. '
+                    'Go to Export Center → Generate clips from highlights, or send candidates from AI Clip Intelligence.',
                     style: TextStyle(color: AppTheme.textSecondary),
                   );
                 }
