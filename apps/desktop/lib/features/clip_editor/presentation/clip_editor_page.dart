@@ -510,7 +510,11 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
 
   Future<void> _generateCaptions({bool replace = false}) async {
     if (_selectedClipId == null) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _message =
+          'Generating captions (may transcribe audio — wait a bit)…';
+    });
     try {
       final subs = await ref.read(apiClientProvider).generateSubtitlesAdvanced(
             _selectedClipId!,
@@ -518,15 +522,25 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
             replaceExisting: replace,
             sourceTrackId: _voiceTrackId,
           );
-      setState(() {
-        _subtitleId = subs['id']?.toString();
-        _cues = ((subs['content'] as List?) ?? [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
-        _message =
-            'Captions ready (${_cues.length} cues, preset=$_captionPreset).';
-      });
+      final cues = ((subs['content'] as List?) ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final readyMsg = cues.isEmpty
+          ? 'No speech found in this clip window. Try Preview from voice track or another voice source.'
+          : 'Captions ready (${cues.length} cues). Play the video — timed text replaces the sample. Apply style only saves appearance.';
       await _loadClip(_selectedClipId!);
+      if (!mounted) return;
+      setState(() {
+        _subtitleId = subs['id']?.toString() ?? _subtitleId;
+        if (cues.isNotEmpty) {
+          _cues = cues;
+          _liveCueIndex = 0;
+          _selectedCueIndex = 0;
+          final start = (cues.first['start'] as num?)?.toDouble() ?? 0;
+          _seekTo = Duration(milliseconds: (start * 1000).round());
+        }
+        _message = readyMsg;
+      });
     } catch (error) {
       setState(() => _message = 'Caption generation failed: $error');
     } finally {
@@ -956,8 +970,8 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                                   Expanded(
                                     child: Text(
                                       _cues.isEmpty
-                                          ? 'Live style preview on video — generate captions for timed cues. Drag to reposition.'
-                                          : 'Live caption preview — play to see timed cues. Style edits show here before Apply. Drag to reposition.',
+                                          ? 'Sample style only — click Generate captions to create timed text on this video.'
+                                          : 'Live caption preview — play to see timed cues. Style edits show here before Apply style. Drag to reposition.',
                                       style: const TextStyle(
                                         color: AppTheme.textSecondary,
                                         fontSize: 11,
@@ -1556,8 +1570,9 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
         ),
         const SizedBox(height: 8),
         const Text(
-          'Preview: style changes appear on the video to the left immediately. '
-          'Apply style saves them for export / burn-in.',
+          '1) Generate captions (creates timed text from audio/transcript).\n'
+          '2) Style edits preview live on the video.\n'
+          '3) Apply style saves appearance for export. Render version burns captions into the file.',
           style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
         ),
         const SizedBox(height: 8),
@@ -1581,12 +1596,12 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
           runSpacing: 8,
           children: [
             FilledButton(
-              onPressed: _busy ? null : () => _persistCaptionStyle(),
-              child: const Text('Apply style'),
+              onPressed: _busy ? null : () => _generateCaptions(),
+              child: const Text('Generate captions'),
             ),
             OutlinedButton(
-              onPressed: _busy ? null : () => _generateCaptions(),
-              child: const Text('Generate / keep edits'),
+              onPressed: _busy ? null : () => _persistCaptionStyle(),
+              child: const Text('Apply style'),
             ),
             OutlinedButton(
               onPressed: _busy ? null : _previewRegenerate,
@@ -1594,14 +1609,21 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
             ),
             OutlinedButton(
               onPressed: _busy ? null : () => _generateCaptions(replace: true),
-              child: const Text('Replace from media transcript'),
+              child: const Text('Regenerate (replace)'),
             ),
             FilledButton.tonal(
-              onPressed: _busy ? null : _saveCaptions,
+              onPressed: _busy || _subtitleId == null ? null : _saveCaptions,
               child: const Text('Save captions'),
             ),
           ],
         ),
+        if (_message != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _message!,
+            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+          ),
+        ],
         if (_captionDraft != null) ...[
           const SizedBox(height: 12),
           Container(
@@ -1659,8 +1681,8 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
         const SizedBox(height: 12),
         if (_cues.isEmpty)
           const Text(
-            'No captions yet — sample text still previews on the video. '
-            'Use Generate / keep edits to create timed cues.',
+            'No captions yet — sample text only shows style. '
+            'Click Generate captions (wait for transcription) to create timed cues on the video.',
             style: TextStyle(color: AppTheme.textSecondary),
           ),
         for (var i = 0; i < _cues.length; i++)

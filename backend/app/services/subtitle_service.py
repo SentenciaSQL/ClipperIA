@@ -269,15 +269,21 @@ class SubtitleService:
             raise LookupError("Clip not found")
 
         existing = self._clips.list_subtitles(clip_id)
-        if existing and not replace_existing:
+        existing_cues = list((existing[0].content_json if existing else None) or [])
+        # Reuse only when there are real cues and the caller wants to keep them.
+        if existing and existing_cues and not replace_existing:
             return ClipRepository.serialize_subtitle(existing[0])
 
         track = self._resolve_voice_track(clip_id, source_track_id)
-        cues = self._cues_from_media_transcript(clip) if track is None or track.kind == "original" else None
-        if cues is None:
+        cues = self._build_cues_for_clip(
+            clip,
+            track=track,
+            language=language,
+        )
+        if not cues:
             raise ValueError(
-                "No transcript available for the original media. "
-                "Use caption regenerate-preview with a voice track, or transcribe the media first."
+                "Could not produce captions — no speech detected in the selected voice "
+                "source for this clip window. Try another voice track or Preview from voice track."
             )
 
         preserved_style = None
@@ -304,8 +310,45 @@ class SubtitleService:
             cues,
             language=language,
             style_final=style_final,
-            existing=existing[0] if existing and replace_existing else None,
+            existing=existing[0] if existing else None,
             clear_stale=True,
+        )
+
+    def _build_cues_for_clip(
+        self,
+        clip: Any,
+        *,
+        track: Any | None,
+        language: str | None,
+    ) -> list[dict[str, Any]]:
+        """Prefer stored media transcript; otherwise Whisper-transcribe media/voice track."""
+        if track is None or track.kind == "original":
+            from_media = self._cues_from_media_transcript(clip)
+            if from_media:
+                return from_media
+            asset = self._media.get(clip.media_asset_id)
+            if asset is None or not asset.file_path or not Path(asset.file_path).is_file():
+                raise ValueError(
+                    "No transcript and media file missing — cannot generate captions."
+                )
+            return self._transcribe_file_to_cues(
+                Path(asset.file_path),
+                clip,
+                language=language,
+                cache_key=f"clip-{clip.id}-original",
+                slice_to_clip_window=True,
+            )
+
+        if not track.file_path or not Path(track.file_path).is_file():
+            raise FileNotFoundError(
+                "Voice track file missing — pick another track or re-import audio."
+            )
+        return self._transcribe_file_to_cues(
+            Path(track.file_path),
+            clip,
+            language=language,
+            cache_key=f"track-{track.id}",
+            timeline_offset=float(track.start_seconds or 0.0),
         )
 
     def preview_regenerate(
@@ -339,6 +382,7 @@ class SubtitleService:
                     clip,
                     language=language,
                     cache_key=f"clip-{clip_id}-original",
+                    slice_to_clip_window=True,
                 )
         else:
             if not track.file_path or not Path(track.file_path).is_file():
@@ -705,9 +749,25 @@ class SubtitleService:
         language: str | None,
         cache_key: str,
         timeline_offset: float = 0.0,
+        slice_to_clip_window: bool = False,
     ) -> list[dict[str, Any]]:
+        """Whisper-transcribe audio into clip-local cues (0 = clip start).
+
+        When ``slice_to_clip_window`` is True (full source media), extract only
+        [clip.start, clip.end] so timestamps map 1:1 onto the clip timeline.
+        Voice-track files are already clip-local — leave the flag False.
+        """
+        duration = max(0.1, float(clip.end_seconds) - float(clip.start_seconds))
         wav = self._settings.cache_dir / "caption_audio" / f"{cache_key}.wav"
-        extract_wav_mono_16k(source, wav)
+        if slice_to_clip_window:
+            extract_wav_mono_16k(
+                source,
+                wav,
+                start_seconds=float(clip.start_seconds or 0.0),
+                duration_seconds=duration,
+            )
+        else:
+            extract_wav_mono_16k(source, wav)
         job_manager.acquire_gpu()
         try:
             result = FasterWhisperProvider(self._settings).transcribe(
@@ -719,8 +779,6 @@ class SubtitleService:
         finally:
             job_manager.release_gpu()
         segments = result.get("segments") or []
-        # External voice files are usually already clip-local; still clamp to clip duration
-        duration = max(0.1, float(clip.end_seconds) - float(clip.start_seconds))
         cues: list[dict[str, Any]] = []
         for seg in segments:
             start = float(seg.get("start") or 0) + timeline_offset
@@ -738,7 +796,9 @@ class SubtitleService:
                 words.append(
                     {
                         "text": wt,
-                        "start": max(0.0, float(w.get("start") or start) + timeline_offset),
+                        "start": max(
+                            0.0, float(w.get("start") or start) + timeline_offset
+                        ),
                         "end": max(0.0, float(w.get("end") or end) + timeline_offset),
                     }
                 )
