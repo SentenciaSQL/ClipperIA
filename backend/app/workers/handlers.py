@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.infrastructure.database.models import ProcessingJob
 from app.services.audio_track_service import AudioTrackService
 from app.services.batch_service import BatchService
+from app.services.clip_intelligence_service import ClipIntelligenceService
 from app.services.clip_service import ClipService
 from app.services.export_service import ExportService
 from app.services.highlight_service import HighlightService
@@ -175,6 +176,23 @@ def register_handlers(manager: JobManager) -> None:
         result = AudioTrackService(db).run_demucs(str(clip_id), progress=progress)
         return {"result_ref": clip_id, "tracks": result.get("tracks")}
 
+    def clip_intelligence_analyze(
+        db: Session,
+        job: ProcessingJob,
+        progress: Callable[[float, str], None],
+    ) -> dict[str, Any]:
+        payload = job.payload_json or {}
+        run_id = payload.get("run_id") or job.source_ref
+        if not run_id:
+            raise ValueError("run_id required")
+        result = ClipIntelligenceService(db).analyze_run(str(run_id), progress=progress)
+        return {
+            "result_ref": run_id,
+            "candidate_count": len(result.get("candidates") or []),
+            "run": result.get("run"),
+        }
+
     manager.register("batch_process", batch_process)
     manager.register("generate_clip_versions", generate_clip_versions)
     manager.register("separate_audio", separate_audio)
+    manager.register("clip_intelligence_analyze", clip_intelligence_analyze)

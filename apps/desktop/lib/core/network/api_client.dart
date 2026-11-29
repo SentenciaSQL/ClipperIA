@@ -719,6 +719,158 @@ class ApiClient {
         .toList();
   }
 
+  Future<Map<String, dynamic>> getClipIntelligenceConfig() async {
+    final response =
+        await _dio.get<Map<String, dynamic>>('/clip-intelligence/config');
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<List<Map<String, dynamic>>> listClipIntelligenceRules({
+    String? kind,
+    bool activeOnly = false,
+  }) async {
+    final response = await _dio.get<List<dynamic>>(
+      '/clip-intelligence/rules',
+      queryParameters: {
+        if (kind != null) 'kind': kind,
+        'active_only': activeOnly,
+      },
+    );
+    return (response.data ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> createClipIntelligenceRule(
+    Map<String, dynamic> body,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/clip-intelligence/rules',
+      data: body,
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<Map<String, dynamic>> updateClipIntelligenceRule(
+    String ruleId,
+    Map<String, dynamic> body,
+  ) async {
+    final response = await _dio.patch<Map<String, dynamic>>(
+      '/clip-intelligence/rules/$ruleId',
+      data: body,
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<Map<String, dynamic>> duplicateClipIntelligenceRule(
+    String ruleId, {
+    String? newName,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/clip-intelligence/rules/$ruleId/duplicate',
+      data: {if (newName != null) 'new_name': newName},
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<void> deleteClipIntelligenceRule(String ruleId) async {
+    await _dio.delete('/clip-intelligence/rules/$ruleId');
+  }
+
+  Future<Map<String, dynamic>> enqueueClipIntelligenceAnalyze({
+    required String mediaId,
+    List<String>? ruleIds,
+    Map<String, dynamic>? config,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/clip-intelligence/analyze',
+      data: {
+        'media_asset_id': mediaId,
+        if (ruleIds != null) 'rule_ids': ruleIds,
+        if (config != null) 'config': config,
+      },
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<List<Map<String, dynamic>>> listClipIntelligenceRuns({
+    String? mediaId,
+  }) async {
+    final response = await _dio.get<List<dynamic>>(
+      '/clip-intelligence/runs',
+      queryParameters: {
+        if (mediaId != null) 'media_asset_id': mediaId,
+      },
+    );
+    return (response.data ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> getClipIntelligenceRun(String runId) async {
+    final response =
+        await _dio.get<Map<String, dynamic>>('/clip-intelligence/runs/$runId');
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<List<Map<String, dynamic>>> listClipIntelligenceCandidates({
+    String? runId,
+    String? mediaId,
+    String? status,
+  }) async {
+    final response = await _dio.get<List<dynamic>>(
+      '/clip-intelligence/candidates',
+      queryParameters: {
+        if (runId != null) 'run_id': runId,
+        if (mediaId != null) 'media_asset_id': mediaId,
+        if (status != null) 'status': status,
+      },
+    );
+    return (response.data ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> updateClipIntelligenceCandidate(
+    String candidateId,
+    Map<String, dynamic> body,
+  ) async {
+    final response = await _dio.patch<Map<String, dynamic>>(
+      '/clip-intelligence/candidates/$candidateId',
+      data: body,
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<void> deleteClipIntelligenceCandidate(String candidateId) async {
+    await _dio.delete('/clip-intelligence/candidates/$candidateId');
+  }
+
+  Future<Map<String, dynamic>> sendClipIntelligenceCandidateToEditor(
+    String candidateId, {
+    String aspectRatio = '9:16',
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/clip-intelligence/candidates/$candidateId/send-to-editor',
+      data: {'aspect_ratio': aspectRatio},
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<Map<String, dynamic>> sendClipIntelligenceCandidatesToEditor(
+    List<String> candidateIds, {
+    String aspectRatio = '9:16',
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/clip-intelligence/candidates/send-to-editor',
+      data: {
+        'candidate_ids': candidateIds,
+        'aspect_ratio': aspectRatio,
+      },
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
   Future<Map<String, dynamic>> getLivePlatforms() async {
     final response = await _dio.get<Map<String, dynamic>>('/live/platforms');
     return response.data ?? <String, dynamic>{};

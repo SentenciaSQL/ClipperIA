@@ -264,6 +264,59 @@ class ClipService:
         report(100, "completed")
         return created
 
+    def create_from_range(
+        self,
+        *,
+        media_asset_id: str,
+        start_seconds: float,
+        end_seconds: float,
+        title: str | None = None,
+        aspect_ratio: str = "9:16",
+        highlight_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Encode a single clip from an explicit time range and return it for the editor."""
+        asset = self._media.get(media_asset_id)
+        if asset is None:
+            raise LookupError("Media asset not found")
+        source = Path(asset.file_path)
+        if not source.is_file():
+            raise FileNotFoundError("Media file missing")
+        start = max(0.0, float(start_seconds))
+        end = max(start + 0.5, float(end_seconds))
+        media_duration = float(asset.duration_seconds or end)
+        end = min(end, media_duration if media_duration > 0 else end)
+        clip_id = str(uuid4())
+        out = self._settings.clips_dir / clip_id / f"{clip_id}.mp4"
+        self._encoder.encode(
+            EncodeRequest(
+                source=source,
+                destination=out,
+                start_seconds=start,
+                end_seconds=end,
+                aspect_ratio=aspect_ratio,
+            )
+        )
+        clip = self._clips.create(
+            id=clip_id,
+            project_id=asset.project_id,
+            media_asset_id=asset.id,
+            highlight_id=highlight_id,
+            title=(title or f"Clip — {asset.original_filename}")[:255],
+            start_seconds=start,
+            end_seconds=end,
+            aspect_ratio=aspect_ratio,
+            file_path=str(out),
+            status="ready",
+        )
+        self._clips.add_version(
+            clip_id=clip.id,
+            version_label="intelligence",
+            file_path=str(out),
+            settings_json={"aspect_ratio": aspect_ratio, "source": "clip_intelligence"},
+            is_primary=True,
+        )
+        return ClipRepository.serialize_clip(clip)
+
     def enqueue_alternative_versions(
         self,
         clip_id: str,

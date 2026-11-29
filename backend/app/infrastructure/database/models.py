@@ -317,3 +317,94 @@ class AppSetting(Base, TimestampMixin):
     key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     value_json: Mapped[Any] = mapped_column(JSON, nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class ClipIntelligenceRule(Base, TimestampMixin):
+    """Predefined or custom AI Clip Intelligence selection rule."""
+
+    __tablename__ = "clip_intelligence_rules"
+    __table_args__ = (
+        UniqueConstraint("slug", name="uq_clip_intelligence_rules_slug"),
+        Index("ix_clip_intelligence_rules_kind_active", "kind", "is_active"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    category: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), default="preset", nullable=False)  # preset|custom
+    instruction: Mapped[str] = mapped_column(Text, nullable=False)
+    indicators_json: Mapped[Optional[list[Any]]] = mapped_column(JSON, nullable=True)
+    weight: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    min_score: Mapped[float] = mapped_column(Float, default=60.0, nullable=False)
+    min_duration_seconds: Mapped[float] = mapped_column(Float, default=8.0, nullable=False)
+    max_duration_seconds: Mapped[float] = mapped_column(Float, default=45.0, nullable=False)
+    include_terms_json: Mapped[Optional[list[Any]]] = mapped_column(JSON, nullable=True)
+    exclude_terms_json: Mapped[Optional[list[Any]]] = mapped_column(JSON, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    config_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+
+
+class ClipIntelligenceRun(Base, TimestampMixin):
+    """One analysis pass of AI Clip Intelligence over a media asset."""
+
+    __tablename__ = "clip_intelligence_runs"
+    __table_args__ = (
+        Index("ix_clip_intelligence_runs_media_created", "media_asset_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    media_asset_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(64), default="pending", nullable=False)
+    stage: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    config_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    rule_ids_json: Mapped[Optional[list[Any]]] = mapped_column(JSON, nullable=True)
+    summary_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    job_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+
+    candidates: Mapped[list["ClipIntelligenceCandidate"]] = relationship(
+        back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class ClipIntelligenceCandidate(Base, TimestampMixin):
+    """Reviewable clip candidate produced by AI Clip Intelligence."""
+
+    __tablename__ = "clip_intelligence_candidates"
+    __table_args__ = (
+        Index("ix_clip_intelligence_candidates_run_score", "run_id", "score"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("clip_intelligence_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    media_asset_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("media_assets.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    categories_json: Mapped[Optional[list[Any]]] = mapped_column(JSON, nullable=True)
+    rule_ids_json: Mapped[Optional[list[Any]]] = mapped_column(JSON, nullable=True)
+    score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    start_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    end_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    transcript_excerpt: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    evidence_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    score_breakdown_json: Mapped[Optional[dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    status: Mapped[str] = mapped_column(String(64), default="detected", nullable=False)
+    # detected|favorite|discarded|sent_to_editor
+    clip_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("clips.id", ondelete="SET NULL"), nullable=True
+    )
+
+    run: Mapped[ClipIntelligenceRun] = relationship(back_populates="candidates")
