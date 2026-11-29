@@ -82,7 +82,7 @@ class WordOverrideRequest(BaseModel):
 
 
 class CaptionGenerateRequest(BaseModel):
-    language: str = "en"
+    language: str | None = None
     preset: str | None = "classic"
     style: dict[str, Any] | None = None
     replace_existing: bool = False

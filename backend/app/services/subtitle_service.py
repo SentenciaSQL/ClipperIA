@@ -258,7 +258,7 @@ class SubtitleService:
         self,
         clip_id: str,
         *,
-        language: str = "en",
+        language: str | None = None,
         style: dict[str, Any] | None = None,
         preset: str | None = None,
         replace_existing: bool = False,
@@ -270,15 +270,20 @@ class SubtitleService:
 
         existing = self._clips.list_subtitles(clip_id)
         existing_cues = list((existing[0].content_json if existing else None) or [])
-        # Reuse only when there are real cues and the caller wants to keep them.
-        if existing and existing_cues and not replace_existing:
+        # Reuse only when cues already cover the clip; otherwise always regenerate.
+        if (
+            existing
+            and existing_cues
+            and not replace_existing
+            and self._cue_coverage_ok(existing_cues, clip)
+        ):
             return ClipRepository.serialize_subtitle(existing[0])
 
         track = self._resolve_voice_track(clip_id, source_track_id)
         cues = self._build_cues_for_clip(
             clip,
             track=track,
-            language=language,
+            language=language if language not in (None, "", "auto") else None,
         )
         if not cues:
             raise ValueError(
@@ -322,11 +327,29 @@ class SubtitleService:
         track: Any | None,
         language: str | None,
     ) -> list[dict[str, Any]]:
-        """Prefer stored media transcript; otherwise Whisper-transcribe media/voice track."""
+        """Build clip-local cues covering the full clip window.
+
+        Prefer the cut ``clip.file_path`` (already 0-based for the whole clip).
+        Fall back to a well-covering media transcript, then a sliced full-media
+        Whisper pass. Never treat absolute full-media times as clip-local.
+        """
         if track is None or track.kind == "original":
-            from_media = self._cues_from_media_transcript(clip)
-            if from_media:
+            clip_file = Path(clip.file_path) if getattr(clip, "file_path", None) else None
+            if clip_file is not None and clip_file.is_file():
+                cues = self._transcribe_file_to_cues(
+                    clip_file,
+                    clip,
+                    language=language,
+                    cache_key=f"clipfile-{clip.id}",
+                    slice_to_clip_window=False,
+                )
+                if cues:
+                    return cues
+
+            from_media = self._cues_from_media_transcript(clip) or []
+            if from_media and self._cue_coverage_ok(from_media, clip):
                 return from_media
+
             asset = self._media.get(clip.media_asset_id)
             if asset is None or not asset.file_path or not Path(asset.file_path).is_file():
                 raise ValueError(
@@ -358,6 +381,26 @@ class SubtitleService:
             slice_to_clip_window=slice_window,
         )
 
+    @staticmethod
+    def _clip_duration(clip: Any) -> float:
+        return max(0.1, float(clip.end_seconds) - float(clip.start_seconds))
+
+    @classmethod
+    def _cue_coverage_ok(cls, cues: list[dict[str, Any]], clip: Any) -> bool:
+        """True when cues are non-empty and span a meaningful portion of the clip."""
+        if not cues:
+            return False
+        duration = cls._clip_duration(clip)
+        last_end = max(float(c.get("end") or 0) for c in cues)
+        first_start = min(float(c.get("start") or 0) for c in cues)
+        span = max(0.0, last_end - first_start)
+        # Reject tiny early-only results (e.g. 0.1s–2.3s on a 15s+ clip).
+        if duration >= 6.0 and last_end < max(3.0, duration * 0.35):
+            return False
+        if duration >= 6.0 and span < duration * 0.25 and len(cues) <= 2:
+            return False
+        return True
+
     def preview_regenerate(
         self,
         clip_id: str,
@@ -377,30 +420,11 @@ class SubtitleService:
         current = list((existing[0].content_json if existing else None) or [])
         style = deepcopy((existing[0].style_json if existing else None) or resolve_preset("classic"))
 
-        if track.kind == "original":
-            proposed = self._cues_from_media_transcript(clip)
-            if proposed is None:
-                # Fall back to transcribing the media file for this clip window
-                asset = self._media.get(clip.media_asset_id)
-                if asset is None:
-                    raise LookupError("Media asset not found")
-                proposed = self._transcribe_file_to_cues(
-                    Path(asset.file_path),
-                    clip,
-                    language=language,
-                    cache_key=f"clip-{clip_id}-original",
-                    slice_to_clip_window=True,
-                )
-        else:
-            if not track.file_path or not Path(track.file_path).is_file():
-                raise FileNotFoundError("Voice track file missing")
-            proposed = self._transcribe_file_to_cues(
-                Path(track.file_path),
-                clip,
-                language=language,
-                cache_key=f"track-{track.id}",
-                timeline_offset=float(track.start_seconds or 0.0),
-            )
+        proposed = self._build_cues_for_clip(
+            clip,
+            track=track,
+            language=language if language not in (None, "", "auto") else None,
+        )
 
         draft_id = uuid4().hex
         editor = dict(clip.editor_json or {})
@@ -631,15 +655,16 @@ class SubtitleService:
         clip_id: str,
         cues: list[dict[str, Any]],
         *,
-        language: str,
+        language: str | None,
         style_final: dict[str, Any],
         existing: Any | None,
         clear_stale: bool,
     ) -> dict[str, Any]:
+        lang = (language or "auto").strip() or "auto"
         self._write_sidecars(clip_id, cues, style_final)
         ass_path = self._settings.subtitles_dir / f"{clip_id}.ass"
         if existing is not None:
-            existing.language = language
+            existing.language = lang
             existing.file_path = str(ass_path)
             existing.style_json = style_final
             existing.content_json = cues
@@ -647,7 +672,7 @@ class SubtitleService:
         else:
             row = self._clips.add_subtitle(
                 clip_id=clip_id,
-                language=language,
+                language=lang,
                 file_path=str(ass_path),
                 style_json=style_final,
                 content_json=cues,
