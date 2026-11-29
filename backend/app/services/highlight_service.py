@@ -59,6 +59,10 @@ class HighlightService:
         deleted = self._highlights.delete_for_media(media_asset_id)
         return {"media_asset_id": media_asset_id, "deleted": deleted}
 
+    def delete_many(self, highlight_ids: list[str]) -> dict[str, Any]:
+        deleted = self._highlights.delete_many(highlight_ids)
+        return {"deleted": deleted}
+
     def enqueue(self, media_asset_id: str) -> dict[str, Any]:
         asset = self._media.get(media_asset_id)
         if asset is None:

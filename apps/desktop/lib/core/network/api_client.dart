@@ -223,6 +223,16 @@ class ApiClient {
     await _dio.delete('/highlights/$highlightId');
   }
 
+  Future<Map<String, dynamic>> deleteHighlightsBulk(
+    List<String> highlightIds,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/highlights/bulk-delete',
+      data: {'highlight_ids': highlightIds},
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
   Future<Map<String, dynamic>> clearHighlightsForMedia(String mediaId) async {
     final response = await _dio.delete<Map<String, dynamic>>(
       '/media/$mediaId/highlights',
