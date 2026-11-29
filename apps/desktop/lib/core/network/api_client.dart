@@ -696,6 +696,20 @@ class ApiClient {
     return response.data ?? <String, dynamic>{};
   }
 
+  Future<Map<String, dynamic>> deleteSubtitles(String clipId) async {
+    final response = await _dio.delete<Map<String, dynamic>>(
+      '/clips/$clipId/subtitles',
+    );
+    return response.data ?? <String, dynamic>{'deleted': true};
+  }
+
+  Future<Map<String, dynamic>> deleteSubtitle(String subtitleId) async {
+    final response = await _dio.delete<Map<String, dynamic>>(
+      '/subtitles/$subtitleId',
+    );
+    return response.data ?? <String, dynamic>{'deleted': true};
+  }
+
   Future<Map<String, dynamic>> exportClip(
     String clipId, {
     String preset = 'tiktok',
