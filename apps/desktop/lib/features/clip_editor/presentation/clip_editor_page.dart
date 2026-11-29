@@ -227,6 +227,63 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
     }
   }
 
+  Future<void> _deleteAllClips(List<Map<String, dynamic>> items) async {
+    if (items.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete all clips'),
+        content: Text(
+          'Delete all ${items.length} clip(s)?\n'
+          'This removes clip files, captions, audio tracks and related exports. '
+          'Useful after removing source videos that left orphan clips behind.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete all'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() {
+      _busy = true;
+      _message = 'Deleting ${items.length} clip(s)…';
+    });
+    final api = ref.read(apiClientProvider);
+    var deleted = 0;
+    try {
+      for (final clip in items) {
+        final id = clip['id']?.toString();
+        if (id == null) continue;
+        await api.deleteClip(id);
+        deleted += 1;
+      }
+      setState(() {
+        _selectedClipId = null;
+        _clipDetail = null;
+        _editorState = null;
+        _tracks = [];
+        _cues = [];
+        _message = 'Deleted $deleted clip(s).';
+      });
+      ref.invalidate(clipsProvider);
+      ref.invalidate(exportsProvider);
+    } catch (error) {
+      setState(() => _message = 'Delete all failed after $deleted: $error');
+      ref.invalidate(clipsProvider);
+      ref.invalidate(exportsProvider);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Map<String, dynamic> _flattenPresets(Map<String, dynamic> payload) {
     if (payload.containsKey('all') && payload['all'] is Map) {
       return {
@@ -692,44 +749,65 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                     style: TextStyle(color: AppTheme.textSecondary),
                   );
                 }
-                return Row(
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: DropdownButton<String>(
-                        isExpanded: true,
-                        value: _selectedClipId,
-                        hint: const Text('Select clip'),
-                        items: [
-                          for (final clip in items)
-                            DropdownMenuItem(
-                              value: clip['id'] as String,
-                              child: Text(
-                                clip['title']?.toString() ?? clip['id'],
-                              ),
-                            ),
-                        ],
-                        onChanged: (id) {
-                          if (id != null) _loadClip(id);
-                        },
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButton<String>(
+                            isExpanded: true,
+                            value: _selectedClipId,
+                            hint: const Text('Select clip'),
+                            items: [
+                              for (final clip in items)
+                                DropdownMenuItem(
+                                  value: clip['id'] as String,
+                                  child: Text(
+                                    clip['title']?.toString() ?? clip['id'],
+                                  ),
+                                ),
+                            ],
+                            onChanged: (id) {
+                              if (id != null) _loadClip(id);
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: _busy || _selectedClipId == null
+                              ? null
+                              : () {
+                                  final clip = items.firstWhere(
+                                    (c) => c['id'] == _selectedClipId,
+                                    orElse: () => {
+                                      'id': _selectedClipId,
+                                      'title': _selectedClipId,
+                                    },
+                                  );
+                                  _deleteClip(clip);
+                                },
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          label: const Text('Delete selected'),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed:
+                              _busy ? null : () => _deleteAllClips(items),
+                          icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                          label: Text('Delete all (${items.length})'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Tip: deleting a source video in Video Library also removes its clips. '
+                      'Use Delete all if orphan clips remain.',
+                      style: const TextStyle(
+                        color: AppTheme.textSecondary,
+                        fontSize: 12,
                       ),
                     ),
-                    if (_selectedClipId != null)
-                      IconButton(
-                        tooltip: 'Delete clip',
-                        onPressed: _busy
-                            ? null
-                            : () {
-                                final clip = items.firstWhere(
-                                  (c) => c['id'] == _selectedClipId,
-                                  orElse: () => {
-                                    'id': _selectedClipId,
-                                    'title': _selectedClipId,
-                                  },
-                                );
-                                _deleteClip(clip);
-                              },
-                        icon: const Icon(Icons.delete_outline, size: 20),
-                      ),
                   ],
                 );
               },
