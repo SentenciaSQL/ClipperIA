@@ -48,6 +48,7 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
 
   List<Map<String, dynamic>> _candidates = [];
   Map<String, dynamic>? _activeRun;
+  int _analysisGeneration = 0;
 
   @override
   void initState() {
@@ -57,8 +58,14 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
 
   @override
   void dispose() {
+    _analysisGeneration++;
     _tabs.dispose();
     super.dispose();
+  }
+
+  void _safeSetState(VoidCallback fn) {
+    if (!mounted) return;
+    setState(fn);
   }
 
   void _syncMedia(List<MediaAsset> items) {
@@ -80,18 +87,19 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
   }
 
   Future<void> _toggleRule(Map<String, dynamic> rule, bool value) async {
-    setState(() => _busy = true);
+    _safeSetState(() => _busy = true);
     try {
       await ref.read(apiClientProvider).updateClipIntelligenceRule(
             rule['id'] as String,
             {'is_active': value},
           );
+      if (!mounted) return;
       ref.invalidate(clipIntelligenceRulesProvider);
-      setState(() => _message = 'Rule "${rule['name']}" ${value ? 'enabled' : 'disabled'}.');
+      _safeSetState(() => _message = 'Rule "${rule['name']}" ${value ? 'enabled' : 'disabled'}.');
     } catch (error) {
-      setState(() => _message = 'Update rule failed: $error');
+      _safeSetState(() => _message = 'Update rule failed: $error');
     } finally {
-      setState(() => _busy = false);
+      _safeSetState(() => _busy = false);
     }
   }
 
@@ -151,10 +159,10 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
     );
     if (result != true) return;
     if (nameCtrl.text.trim().isEmpty || instructionCtrl.text.trim().isEmpty) {
-      setState(() => _message = 'Name and instruction are required.');
+      _safeSetState(() => _message = 'Name and instruction are required.');
       return;
     }
-    setState(() => _busy = true);
+    _safeSetState(() => _busy = true);
     try {
       await ref.read(apiClientProvider).createClipIntelligenceRule({
         'name': nameCtrl.text.trim(),
@@ -165,34 +173,36 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
         'instruction': instructionCtrl.text.trim(),
         'is_active': true,
       });
+      if (!mounted) return;
       ref.invalidate(clipIntelligenceRulesProvider);
-      setState(() => _message = 'Custom rule created.');
+      _safeSetState(() => _message = 'Custom rule created.');
       _tabs.animateTo(0);
     } catch (error) {
-      setState(() => _message = 'Create rule failed: $error');
+      _safeSetState(() => _message = 'Create rule failed: $error');
     } finally {
-      setState(() => _busy = false);
+      _safeSetState(() => _busy = false);
     }
   }
 
   Future<void> _duplicateRule(Map<String, dynamic> rule) async {
-    setState(() => _busy = true);
+    _safeSetState(() => _busy = true);
     try {
       await ref
           .read(apiClientProvider)
           .duplicateClipIntelligenceRule(rule['id'] as String);
+      if (!mounted) return;
       ref.invalidate(clipIntelligenceRulesProvider);
-      setState(() => _message = 'Rule duplicated.');
+      _safeSetState(() => _message = 'Rule duplicated.');
     } catch (error) {
-      setState(() => _message = 'Duplicate failed: $error');
+      _safeSetState(() => _message = 'Duplicate failed: $error');
     } finally {
-      setState(() => _busy = false);
+      _safeSetState(() => _busy = false);
     }
   }
 
   Future<void> _deleteRule(Map<String, dynamic> rule) async {
     if (rule['is_system'] == true) {
-      setState(() => _message = 'Preset rules cannot be deleted. Disable them instead.');
+      _safeSetState(() => _message = 'Preset rules cannot be deleted. Disable them instead.');
       return;
     }
     final ok = await showDialog<bool>(
@@ -214,23 +224,24 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
       ),
     );
     if (ok != true) return;
-    setState(() => _busy = true);
+    _safeSetState(() => _busy = true);
     try {
       await ref
           .read(apiClientProvider)
           .deleteClipIntelligenceRule(rule['id'] as String);
+      if (!mounted) return;
       ref.invalidate(clipIntelligenceRulesProvider);
-      setState(() => _message = 'Custom rule deleted.');
+      _safeSetState(() => _message = 'Custom rule deleted.');
     } catch (error) {
-      setState(() => _message = 'Delete rule failed: $error');
+      _safeSetState(() => _message = 'Delete rule failed: $error');
     } finally {
-      setState(() => _busy = false);
+      _safeSetState(() => _busy = false);
     }
   }
 
   Future<void> _startAnalysis(List<Map<String, dynamic>> rules) async {
     if (_selectedMediaId == null) {
-      setState(() => _message = 'Select a video first.');
+      _safeSetState(() => _message = 'Select a video first.');
       return;
     }
     final activeIds = rules
@@ -238,10 +249,11 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
         .map((r) => r['id'] as String)
         .toList();
     if (activeIds.isEmpty) {
-      setState(() => _message = 'Enable at least one rule before analyzing.');
+      _safeSetState(() => _message = 'Enable at least one rule before analyzing.');
       return;
     }
-    setState(() {
+    final generation = ++_analysisGeneration;
+    _safeSetState(() {
       _busy = true;
       _message = 'Queueing AI Clip Intelligence analysis…';
       _candidates = [];
@@ -261,71 +273,89 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
           'enable_visual_analysis': _enableVisual,
         },
       );
+      if (!mounted || generation != _analysisGeneration) return;
       final run = (queued['run'] as Map?)?.cast<String, dynamic>();
       final runId = run?['id']?.toString();
       if (runId == null) throw StateError('No analysis run returned');
-      setState(() {
+      _safeSetState(() {
         _selectedRunId = runId;
         _activeRun = run;
-        _message = 'Analysis queued. Tracking progress…';
+        _message =
+            'Analysis queued. If another job is running (e.g. detect_highlights), this waits in queue.';
       });
-      _tabs.animateTo(2);
-      await _pollRun(runId);
+      if (mounted) _tabs.animateTo(2);
+      await _pollRun(runId, generation: generation);
+      if (!mounted || generation != _analysisGeneration) return;
       ref.invalidate(clipIntelligenceRunsProvider(_selectedMediaId));
     } catch (error) {
-      setState(() => _message = 'Analyze failed: $error');
+      if (!mounted || generation != _analysisGeneration) return;
+      _safeSetState(() => _message = 'Analyze failed: $error');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && generation == _analysisGeneration) {
+        _safeSetState(() => _busy = false);
+      }
     }
   }
 
-  Future<void> _pollRun(String runId) async {
+  Future<void> _pollRun(String runId, {required int generation}) async {
     final api = ref.read(apiClientProvider);
-    for (var i = 0; i < 360; i++) {
+    for (var i = 0; i < 900; i++) {
       await Future<void>.delayed(const Duration(seconds: 2));
+      if (!mounted || generation != _analysisGeneration) return;
       final run = await api.getClipIntelligenceRun(runId);
-      if (!mounted) return;
+      if (!mounted || generation != _analysisGeneration) return;
       final status = run['status']?.toString() ?? 'unknown';
       final stage = run['stage']?.toString() ?? '';
       final progress = (run['progress'] as num?)?.toDouble() ?? 0;
       final candidates = ((run['candidates'] as List?) ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
-      setState(() {
+      _safeSetState(() {
         _activeRun = run;
         _candidates = candidates;
         _message = 'Stage: $stage · ${progress.toStringAsFixed(0)}% · $status';
       });
       if (status == 'completed') {
-        setState(() => _message = 'Analysis completed · ${candidates.length} candidate(s).');
+        _safeSetState(
+          () => _message =
+              'Analysis completed · ${candidates.length} candidate(s).',
+        );
         return;
       }
       if (status == 'failed') {
         throw StateError(run['error_message']?.toString() ?? 'Analysis failed');
+      }
+      if (status == 'queued') {
+        _safeSetState(() {
+          _message =
+              'Queued behind another running job (often detect_highlights/visual_events). Waiting…';
+        });
       }
     }
     throw StateError('Timed out waiting for analysis');
   }
 
   Future<void> _loadRun(String runId) async {
-    setState(() => _busy = true);
+    _safeSetState(() => _busy = true);
     try {
       final run = await ref.read(apiClientProvider).getClipIntelligenceRun(runId);
+      if (!mounted) return;
       final candidates = ((run['candidates'] as List?) ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
-      setState(() {
+      _safeSetState(() {
         _selectedRunId = runId;
         _activeRun = run;
         _candidates = candidates;
         _selectedCandidateIds.clear();
-        _message = 'Loaded run ${runId.substring(0, 8)}… · ${candidates.length} candidate(s).';
+        _message =
+            'Loaded run ${runId.substring(0, 8)}… · ${candidates.length} candidate(s).';
       });
-      _tabs.animateTo(2);
+      if (mounted) _tabs.animateTo(2);
     } catch (error) {
-      setState(() => _message = 'Load run failed: $error');
+      _safeSetState(() => _message = 'Load run failed: $error');
     } finally {
-      setState(() => _busy = false);
+      _safeSetState(() => _busy = false);
     }
   }
 
@@ -338,15 +368,16 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
             item['id'] as String,
             {'status': status},
           );
+      if (!mounted || _selectedRunId == null) return;
       await _loadRun(_selectedRunId!);
     } catch (error) {
-      setState(() => _message = 'Update candidate failed: $error');
+      _safeSetState(() => _message = 'Update candidate failed: $error');
     }
   }
 
   Future<void> _sendSelectedToEditor() async {
     if (_selectedCandidateIds.isEmpty) return;
-    setState(() {
+    _safeSetState(() {
       _busy = true;
       _message = 'Sending selected candidates to Clip Editor…';
     });
@@ -356,31 +387,33 @@ class _ClipIntelligencePageState extends ConsumerState<ClipIntelligencePage>
           .sendClipIntelligenceCandidatesToEditor(
             _selectedCandidateIds.toList(growable: false),
           );
-      setState(() => _message = 'Sent ${result['count'] ?? 0} clip(s) to editor.');
+      if (!mounted) return;
+      _safeSetState(() => _message = 'Sent ${result['count'] ?? 0} clip(s) to editor.');
       if (_selectedRunId != null) await _loadRun(_selectedRunId!);
       if (!mounted) return;
       context.go('/editor');
     } catch (error) {
-      setState(() => _message = 'Send to editor failed: $error');
+      _safeSetState(() => _message = 'Send to editor failed: $error');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _safeSetState(() => _busy = false);
     }
   }
 
   Future<void> _sendOneToEditor(Map<String, dynamic> item) async {
-    setState(() => _busy = true);
+    _safeSetState(() => _busy = true);
     try {
       await ref
           .read(apiClientProvider)
           .sendClipIntelligenceCandidateToEditor(item['id'] as String);
-      setState(() => _message = 'Candidate sent to Clip Editor.');
+      if (!mounted) return;
+      _safeSetState(() => _message = 'Candidate sent to Clip Editor.');
       if (_selectedRunId != null) await _loadRun(_selectedRunId!);
       if (!mounted) return;
       context.go('/editor');
     } catch (error) {
-      setState(() => _message = 'Send to editor failed: $error');
+      _safeSetState(() => _message = 'Send to editor failed: $error');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _safeSetState(() => _busy = false);
     }
   }
 
