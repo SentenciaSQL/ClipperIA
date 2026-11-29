@@ -455,6 +455,67 @@ class SubtitleService:
             "comparison": self._compare_cues(current, proposed),
         }
 
+    def delete_subtitle(self, subtitle_id: str) -> dict[str, Any]:
+        """Remove a subtitle row and its ASS/SRT/VTT sidecar files."""
+        row = self._clips.get_subtitle(subtitle_id)
+        if row is None:
+            raise LookupError("Subtitle not found")
+        clip_id = row.clip_id
+        self._delete_sidecar_files(clip_id, row.file_path)
+        self._clips.delete_subtitle(row)
+        clip = self._clips.get(clip_id)
+        if clip is not None:
+            editor = dict(clip.editor_json or {})
+            if editor.get("active_subtitle_id") == subtitle_id:
+                editor.pop("active_subtitle_id", None)
+            editor.pop("caption_drafts", None)
+            editor["captions_stale"] = False
+            editor.pop("captions_stale_reason", None)
+            clip.editor_json = editor
+            self._clips.save(clip)
+        return {"deleted": True, "subtitle_id": subtitle_id, "clip_id": clip_id}
+
+    def delete_clip_captions(self, clip_id: str) -> dict[str, Any]:
+        """Delete every subtitle for a clip (UI: Delete captions)."""
+        clip = self._clips.get(clip_id)
+        if clip is None:
+            raise LookupError("Clip not found")
+        rows = list(self._clips.list_subtitles(clip_id))
+        deleted_ids: list[str] = []
+        for row in rows:
+            self._delete_sidecar_files(clip_id, row.file_path)
+            deleted_ids.append(row.id)
+            self._clips.delete_subtitle(row)
+        editor = dict(clip.editor_json or {})
+        editor.pop("active_subtitle_id", None)
+        editor.pop("caption_drafts", None)
+        editor["captions_stale"] = False
+        editor.pop("captions_stale_reason", None)
+        clip.editor_json = editor
+        self._clips.save(clip)
+        return {
+            "deleted": True,
+            "clip_id": clip_id,
+            "count": len(deleted_ids),
+            "subtitle_ids": deleted_ids,
+        }
+
+    def _delete_sidecar_files(self, clip_id: str, file_path: str | None) -> None:
+        candidates = [
+            Path(file_path) if file_path else None,
+            self._settings.subtitles_dir / f"{clip_id}.ass",
+            self._settings.subtitles_dir / f"{clip_id}.srt",
+            self._settings.subtitles_dir / f"{clip_id}.vtt",
+        ]
+        for path in candidates:
+            if path is None:
+                continue
+            try:
+                if path.is_file():
+                    path.unlink()
+            except OSError:
+                logger.warning("subtitle_file_delete_failed", path=str(path))
+
     def apply_regenerate(
         self,
         clip_id: str,

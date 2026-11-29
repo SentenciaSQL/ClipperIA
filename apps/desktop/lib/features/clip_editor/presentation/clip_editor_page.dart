@@ -622,6 +622,75 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
     }
   }
 
+  Future<void> _deleteCaptions() async {
+    if (_selectedClipId == null) return;
+    final count = _cues.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppTheme.surface,
+        title: const Text('Delete captions'),
+        content: Text(
+          count == 0
+              ? 'Remove caption data for this clip?'
+              : 'Delete all $count caption cues for this clip?\n'
+                  'Style presets stay; you can Generate captions again later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() {
+      _busy = true;
+      _message = 'Deleting captions…';
+    });
+    try {
+      await ref.read(apiClientProvider).deleteSubtitles(_selectedClipId!);
+      if (!mounted) return;
+      setState(() {
+        _subtitleId = null;
+        _cues = [];
+        _selectedCueIndex = null;
+        _liveCueIndex = null;
+        _captionDraft = null;
+        _seekTo = null;
+        _message = 'Captions deleted.';
+      });
+    } catch (error) {
+      setState(() => _message = 'Delete captions failed: $error');
+    } finally {
+      setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteCue(int index) async {
+    if (index < 0 || index >= _cues.length) return;
+    setState(() {
+      _cues = List<Map<String, dynamic>>.from(_cues)..removeAt(index);
+      if (_selectedCueIndex == index) {
+        _selectedCueIndex = null;
+      } else if (_selectedCueIndex != null && _selectedCueIndex! > index) {
+        _selectedCueIndex = _selectedCueIndex! - 1;
+      }
+      if (_liveCueIndex == index) {
+        _liveCueIndex = null;
+      } else if (_liveCueIndex != null && _liveCueIndex! > index) {
+        _liveCueIndex = _liveCueIndex! - 1;
+      }
+      _message =
+          'Cue removed locally — click Save captions to persist, or Delete captions to clear all.';
+    });
+  }
+
   Future<void> _saveCaptions() async {
     if (_subtitleId == null) return;
     setState(() => _busy = true);
@@ -1715,6 +1784,14 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
               onPressed: _busy || _subtitleId == null ? null : _saveCaptions,
               child: const Text('Save captions'),
             ),
+            TextButton.icon(
+              onPressed: _busy ||
+                      (_subtitleId == null && _cues.isEmpty)
+                  ? null
+                  : _deleteCaptions,
+              icon: const Icon(Icons.delete_outline, size: 18),
+              label: const Text('Delete captions'),
+            ),
           ],
         ),
         if (_message != null) ...[
@@ -1823,13 +1900,22 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                   fontSize: 11,
                 ),
               ),
-              trailing: _cues[i]['manually_corrected'] == true
-                  ? IconButton(
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_cues[i]['manually_corrected'] == true)
+                    IconButton(
                       tooltip: 'Restore original text',
                       onPressed: _busy ? null : () => _restoreCueText(i),
                       icon: const Icon(Icons.undo, size: 18),
-                    )
-                  : null,
+                    ),
+                  IconButton(
+                    tooltip: 'Delete this cue',
+                    onPressed: _busy ? null : () => _deleteCue(i),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ],
+              ),
               onTap: () => _selectCue(i),
             ),
           ),

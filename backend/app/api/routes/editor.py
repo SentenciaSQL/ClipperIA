@@ -290,6 +290,22 @@ def apply_caption_style(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.delete("/subtitles/{subtitle_id}")
+def delete_subtitle(subtitle_id: str, db: Session = Depends(get_db)) -> dict:
+    try:
+        return SubtitleService(db).delete_subtitle(subtitle_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/clips/{clip_id}/subtitles")
+def delete_clip_captions(clip_id: str, db: Session = Depends(get_db)) -> dict:
+    try:
+        return SubtitleService(db).delete_clip_captions(clip_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.post("/clips/{clip_id}/subtitles/advanced")
 def generate_captions_advanced(
     clip_id: str, body: CaptionGenerateRequest, db: Session = Depends(get_db)

@@ -76,6 +76,10 @@ class ClipRepository:
         self._db.refresh(row)
         return row
 
+    def delete_subtitle(self, row: Subtitle) -> None:
+        self._db.delete(row)
+        self._db.commit()
+
     def add_export(self, **kwargs: Any) -> Export:
         row = Export(**kwargs)
         self._db.add(row)
