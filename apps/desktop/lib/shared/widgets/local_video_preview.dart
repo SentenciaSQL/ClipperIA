@@ -6,15 +6,25 @@ import 'package:video_player/video_player.dart';
 import '../../core/theme/app_theme.dart';
 
 /// Embedded video preview for a local file path (Windows/desktop via fvp).
+///
+/// Reports playback position so parents (e.g. Clip Editor) can sync caption overlays.
 class LocalVideoPreview extends StatefulWidget {
   const LocalVideoPreview({
     super.key,
     required this.filePath,
     this.networkUrl,
+    this.onPlaybackTick,
+    this.seekTo,
   });
 
   final String? filePath;
   final String? networkUrl;
+
+  /// Called when position or playing state changes (throttled by the player).
+  final void Function(Duration position, bool isPlaying)? onPlaybackTick;
+
+  /// When this duration changes, the player seeks to it (e.g. cue selection).
+  final Duration? seekTo;
 
   @override
   State<LocalVideoPreview> createState() => _LocalVideoPreviewState();
@@ -24,6 +34,7 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
   VideoPlayerController? _controller;
   String? _error;
   bool _loading = true;
+  Duration? _lastSeek;
 
   @override
   void initState() {
@@ -37,12 +48,19 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
     if (oldWidget.filePath != widget.filePath ||
         oldWidget.networkUrl != widget.networkUrl) {
       _init();
+      return;
     }
+    _maybeSeek();
   }
 
   Future<void> _init() async {
-    await _controller?.dispose();
+    final old = _controller;
+    if (old != null) {
+      old.removeListener(_onTick);
+      await old.dispose();
+    }
     _controller = null;
+    _lastSeek = null;
     if (!mounted) return;
     setState(() {
       _loading = true;
@@ -67,7 +85,9 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
       }
       await controller.initialize();
       await controller.setLooping(true);
+      controller.addListener(_onTick);
       if (!mounted) {
+        controller.removeListener(_onTick);
         await controller.dispose();
         return;
       }
@@ -75,6 +95,8 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
         _controller = controller;
         _loading = false;
       });
+      _maybeSeek();
+      _onTick();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -84,8 +106,24 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
     }
   }
 
+  void _onTick() {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    widget.onPlaybackTick?.call(c.value.position, c.value.isPlaying);
+  }
+
+  void _maybeSeek() {
+    final target = widget.seekTo;
+    final c = _controller;
+    if (target == null || c == null || !c.value.isInitialized) return;
+    if (_lastSeek == target) return;
+    _lastSeek = target;
+    c.seekTo(target);
+  }
+
   @override
   void dispose() {
+    _controller?.removeListener(_onTick);
     _controller?.dispose();
     super.dispose();
   }
@@ -98,7 +136,9 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
         child: Center(child: CircularProgressIndicator()),
       );
     }
-    if (_error != null || _controller == null || !_controller!.value.isInitialized) {
+    if (_error != null ||
+        _controller == null ||
+        !_controller!.value.isInitialized) {
       return ColoredBox(
         color: Colors.black,
         child: Center(

@@ -49,8 +49,70 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
   String _correctionFind = '';
   String _correctionReplace = '';
   bool _captionSelected = true;
+  bool _isPlaying = false;
+  double _playbackSeconds = 0;
+  int? _liveCueIndex;
+  Duration? _seekTo;
   final Map<String, TextEditingController> _offsetControllers = {};
   late final TabController _tabs;
+
+  /// Caption text shown on the video preview (live, before Apply / export).
+  String? _previewCaptionText() {
+    if (_cues.isEmpty) {
+      // Style WYSIWYG even before transcription exists.
+      return 'Sample caption preview';
+    }
+    if (_liveCueIndex != null &&
+        _liveCueIndex! >= 0 &&
+        _liveCueIndex! < _cues.length) {
+      final t = _cues[_liveCueIndex!]['text']?.toString() ?? '';
+      if (t.isNotEmpty) return t;
+    }
+    if (!_isPlaying &&
+        _selectedCueIndex != null &&
+        _selectedCueIndex! >= 0 &&
+        _selectedCueIndex! < _cues.length) {
+      return _cues[_selectedCueIndex!]['text']?.toString() ?? '';
+    }
+    if (!_isPlaying) {
+      return _cues.first['text']?.toString() ?? 'Sample caption preview';
+    }
+    return null; // Playing between cues — hide overlay
+  }
+
+  int? _cueIndexAt(double seconds) {
+    for (var i = 0; i < _cues.length; i++) {
+      final start = (_cues[i]['start'] as num?)?.toDouble() ?? 0;
+      final end = (_cues[i]['end'] as num?)?.toDouble() ?? start;
+      if (seconds >= start && seconds <= end) return i;
+    }
+    return null;
+  }
+
+  void _onPlaybackTick(Duration position, bool isPlaying) {
+    final seconds = position.inMilliseconds / 1000.0;
+    final live = _cueIndexAt(seconds);
+    _playbackSeconds = seconds;
+    // Only rebuild when the visible cue or play/pause state changes.
+    if (live == _liveCueIndex && isPlaying == _isPlaying) return;
+    if (!mounted) return;
+    setState(() {
+      _isPlaying = isPlaying;
+      _liveCueIndex = live;
+    });
+  }
+
+  void _selectCue(int index) {
+    if (index < 0 || index >= _cues.length) return;
+    final start = (_cues[index]['start'] as num?)?.toDouble() ?? 0;
+    setState(() {
+      _selectedCueIndex = index;
+      _liveCueIndex = index;
+      _seekTo = Duration(milliseconds: (start * 1000).round());
+      _captionSelected = true;
+      _tabs.index = 2;
+    });
+  }
 
   @override
   void initState() {
@@ -72,6 +134,11 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
       _busy = true;
       _selectedClipId = clipId;
       _message = 'Loading clip…';
+      _liveCueIndex = null;
+      _selectedCueIndex = null;
+      _seekTo = null;
+      _isPlaying = false;
+      _playbackSeconds = 0;
     });
     try {
       final api = ref.read(apiClientProvider);
@@ -850,16 +917,14 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                                       key: ValueKey(filePath ?? browserUrl),
                                       filePath: filePath,
                                       networkUrl: browserUrl,
+                                      onPlaybackTick: _onPlaybackTick,
+                                      seekTo: _seekTo,
                                     ),
                                   ),
-                                  // CAPTIONS LAYER — independent opacity / styles
-                                  if (_cues.isNotEmpty)
+                                  // CAPTIONS LAYER — live style preview (before Apply)
+                                  if (_previewCaptionText() != null)
                                     CaptionOverlayLayer(
-                                      text: (_selectedCueIndex != null
-                                              ? _cues[_selectedCueIndex!]
-                                              : _cues.first)['text']
-                                          ?.toString() ??
-                                          '',
+                                      text: _previewCaptionText()!,
                                       aspectRatio: _aspect,
                                       style: _captionStyle.isNotEmpty
                                           ? _captionStyle
@@ -884,28 +949,30 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                                 ],
                               ),
                             ),
-                            if (_cues.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                                child: Row(
-                                  children: [
-                                    const Text(
-                                      'Drag caption on preview to reposition',
-                                      style: TextStyle(
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _cues.isEmpty
+                                          ? 'Live style preview on video — generate captions for timed cues. Drag to reposition.'
+                                          : 'Live caption preview — play to see timed cues. Style edits show here before Apply. Drag to reposition.',
+                                      style: const TextStyle(
                                         color: AppTheme.textSecondary,
                                         fontSize: 11,
                                       ),
                                     ),
-                                    const Spacer(),
-                                    TextButton(
-                                      onPressed: _busy
-                                          ? null
-                                          : () => _persistCaptionStyle(),
-                                      child: const Text('Save caption position'),
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _persistCaptionStyle(),
+                                    child: const Text('Save caption position'),
+                                  ),
+                                ],
                               ),
+                            ),
                             Padding(
                               padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
                               child: Row(
@@ -1488,6 +1555,12 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
           ],
         ),
         const SizedBox(height: 8),
+        const Text(
+          'Preview: style changes appear on the video to the left immediately. '
+          'Apply style saves them for export / burn-in.',
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 8),
         CaptionStyleEditor(
           style: _captionStyle.isNotEmpty
               ? _captionStyle
@@ -1586,20 +1659,22 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
         const SizedBox(height: 12),
         if (_cues.isEmpty)
           const Text(
-            'No captions yet.',
+            'No captions yet — sample text still previews on the video. '
+            'Use Generate / keep edits to create timed cues.',
             style: TextStyle(color: AppTheme.textSecondary),
           ),
         for (var i = 0; i < _cues.length; i++)
           Container(
             margin: const EdgeInsets.only(bottom: 8),
             decoration: BoxDecoration(
-              color: _selectedCueIndex == i
+              color: (_selectedCueIndex == i || _liveCueIndex == i)
                   ? AppTheme.accent.withOpacity(0.08)
                   : AppTheme.surface,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color:
-                    _selectedCueIndex == i ? AppTheme.accent : AppTheme.border,
+                color: (_selectedCueIndex == i || _liveCueIndex == i)
+                    ? AppTheme.accent
+                    : AppTheme.border,
               ),
             ),
             child: ListTile(
@@ -1613,12 +1688,13 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                   isDense: true,
                 ),
                 onChanged: (v) => _cues[i]['text'] = v,
-                onTap: () => setState(() => _selectedCueIndex = i),
+                onTap: () => _selectCue(i),
               ),
               subtitle: Text(
                 '${(_cues[i]['start'] as num?)?.toStringAsFixed(1)}s → '
                 '${(_cues[i]['end'] as num?)?.toStringAsFixed(1)}s'
-                '${_cues[i]['manually_corrected'] == true ? ' · corrected' : ''}',
+                '${_cues[i]['manually_corrected'] == true ? ' · corrected' : ''}'
+                '${_liveCueIndex == i ? ' · on preview' : ''}',
                 style: const TextStyle(
                   color: AppTheme.textSecondary,
                   fontSize: 11,
@@ -1631,7 +1707,7 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                       icon: const Icon(Icons.undo, size: 18),
                     )
                   : null,
-              onTap: () => setState(() => _selectedCueIndex = i),
+              onTap: () => _selectCue(i),
             ),
           ),
         if (_selectedCueIndex != null) ...[
