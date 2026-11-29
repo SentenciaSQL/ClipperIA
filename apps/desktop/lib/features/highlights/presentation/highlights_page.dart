@@ -55,15 +55,15 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
     });
     final api = ref.read(apiClientProvider);
     try {
-      await api.enqueueTranscription(mediaId);
+      final tJob = await api.enqueueTranscription(mediaId);
       setState(() => _message = 'Transcription queued. Waiting for completion…');
-      await _waitForJobType('transcribe_media');
-      await api.enqueueSemanticAnalysis(mediaId);
+      await _waitForJob(tJob, fallbackType: 'transcribe_media');
+      final sJob = await api.enqueueSemanticAnalysis(mediaId);
       setState(() => _message = 'Semantic analysis queued…');
-      await _waitForJobType('semantic_analysis');
-      await api.enqueueHighlightDetection(mediaId);
+      await _waitForJob(sJob, fallbackType: 'semantic_analysis');
+      final hJob = await api.enqueueHighlightDetection(mediaId);
       setState(() => _message = 'Highlight detection queued…');
-      await _waitForJobType('detect_highlights');
+      await _waitForJob(hJob, fallbackType: 'detect_highlights');
       setState(() => _message = 'Pipeline completed.');
       _refreshHighlights();
     } catch (error) {
@@ -73,20 +73,50 @@ class _HighlightsPageState extends ConsumerState<HighlightsPage> {
     }
   }
 
-  Future<void> _waitForJobType(String jobType) async {
+  Future<void> _waitForJob(
+    Map<String, dynamic> job, {
+    required String fallbackType,
+  }) async {
     final api = ref.read(apiClientProvider);
-    for (var i = 0; i < 180; i++) {
+    final jobId = job['id']?.toString();
+    // Long media + visual sampling can exceed several minutes.
+    for (var i = 0; i < 900; i++) {
       await Future<void>.delayed(const Duration(seconds: 2));
-      final jobs = await api.listJobs(limit: 20);
-      final match = jobs.where((j) => j['job_type'] == jobType).toList();
-      if (match.isEmpty) continue;
-      final status = match.first['status'];
+      final jobs = await api.listJobs(limit: 40);
+      Map<String, dynamic>? match;
+      if (jobId != null) {
+        for (final j in jobs) {
+          if (j['id']?.toString() == jobId) {
+            match = j;
+            break;
+          }
+        }
+      }
+      if (match == null) {
+        for (final j in jobs) {
+          if (j['job_type'] == fallbackType) {
+            match = j;
+            break;
+          }
+        }
+      }
+      if (match == null) continue;
+      final status = match['status']?.toString();
+      final progress = (match['progress'] as num?)?.toStringAsFixed(0) ?? '0';
+      final stage = match['current_stage']?.toString() ?? '';
+      if (mounted) {
+        setState(() {
+          _message = '$fallbackType · $status · $progress% · $stage';
+        });
+      }
       if (status == 'completed') return;
       if (status == 'failed') {
-        throw StateError(match.first['error_message']?.toString() ?? 'Job failed');
+        throw StateError(match['error_message']?.toString() ?? 'Job failed');
       }
     }
-    throw StateError('Timed out waiting for $jobType');
+    throw StateError(
+      'Timed out waiting for $fallbackType. The backend job may still be running; tap Refresh later.',
+    );
   }
 
   Future<void> _setStatus(Map<String, dynamic> item, String status) async {
