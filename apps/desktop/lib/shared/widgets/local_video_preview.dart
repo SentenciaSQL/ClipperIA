@@ -5,9 +5,23 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/theme/app_theme.dart';
 
+/// Extra audio layered on top of the clip's baked video audio (music / VO).
+class PreviewSideAudio {
+  const PreviewSideAudio({
+    required this.filePath,
+    this.volume = 1.0,
+    this.offset = Duration.zero,
+  });
+
+  final String filePath;
+  final double volume;
+  final Duration offset;
+}
+
 /// Embedded video preview for a local file path (Windows/desktop via fvp).
 ///
-/// Reports playback position so parents (e.g. Clip Editor) can sync caption overlays.
+/// Respects [volume] for the clip's baked audio and plays [sideAudio] in sync
+/// so Audio-tab mute/volume/music changes are audible before Render.
 class LocalVideoPreview extends StatefulWidget {
   const LocalVideoPreview({
     super.key,
@@ -15,16 +29,20 @@ class LocalVideoPreview extends StatefulWidget {
     this.networkUrl,
     this.onPlaybackTick,
     this.seekTo,
+    this.volume = 1.0,
+    this.sideAudio = const [],
   });
 
   final String? filePath;
   final String? networkUrl;
-
-  /// Called when position or playing state changes (throttled by the player).
   final void Function(Duration position, bool isPlaying)? onPlaybackTick;
-
-  /// When this duration changes, the player seeks to it (e.g. cue selection).
   final Duration? seekTo;
+
+  /// Gain for the clip file's embedded audio (original track × master).
+  final double volume;
+
+  /// Imported music / voice-over files mixed into the preview.
+  final List<PreviewSideAudio> sideAudio;
 
   @override
   State<LocalVideoPreview> createState() => _LocalVideoPreviewState();
@@ -32,9 +50,12 @@ class LocalVideoPreview extends StatefulWidget {
 
 class _LocalVideoPreviewState extends State<LocalVideoPreview> {
   VideoPlayerController? _controller;
+  final List<VideoPlayerController> _sideControllers = [];
+  final List<PreviewSideAudio> _sideMeta = [];
   String? _error;
   bool _loading = true;
   Duration? _lastSeek;
+  String _sideKey = '';
 
   @override
   void initState() {
@@ -50,17 +71,27 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
       _init();
       return;
     }
+    if (oldWidget.volume != widget.volume) {
+      _applyMainVolume();
+    }
+    final nextKey = _sideSignature(widget.sideAudio);
+    if (nextKey != _sideKey) {
+      _reloadSideAudio();
+    } else {
+      _applySideVolumes();
+    }
     _maybeSeek();
   }
 
+  String _sideSignature(List<PreviewSideAudio> tracks) {
+    // Volume changes apply in place — do not rebuild controllers for gain tweaks.
+    return tracks
+        .map((t) => '${t.filePath}|${t.offset.inMilliseconds}')
+        .join(';');
+  }
+
   Future<void> _init() async {
-    final old = _controller;
-    if (old != null) {
-      old.removeListener(_onTick);
-      await old.dispose();
-    }
-    _controller = null;
-    _lastSeek = null;
+    await _disposeAll();
     if (!mounted) return;
     setState(() {
       _loading = true;
@@ -85,6 +116,7 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
       }
       await controller.initialize();
       await controller.setLooping(true);
+      await controller.setVolume(widget.volume.clamp(0.0, 1.0));
       controller.addListener(_onTick);
       if (!mounted) {
         controller.removeListener(_onTick);
@@ -95,6 +127,7 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
         _controller = controller;
         _loading = false;
       });
+      await _reloadSideAudio();
       _maybeSeek();
       _onTick();
     } catch (error) {
@@ -106,10 +139,79 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
     }
   }
 
+  Future<void> _reloadSideAudio() async {
+    for (final c in _sideControllers) {
+      await c.dispose();
+    }
+    _sideControllers.clear();
+    _sideMeta.clear();
+    _sideKey = _sideSignature(widget.sideAudio);
+
+    for (final track in widget.sideAudio) {
+      if (track.filePath.isEmpty || !File(track.filePath).existsSync()) {
+        continue;
+      }
+      try {
+        final c = VideoPlayerController.file(File(track.filePath));
+        await c.initialize();
+        await c.setLooping(true);
+        await c.setVolume(track.volume.clamp(0.0, 1.0));
+        _sideControllers.add(c);
+        _sideMeta.add(track);
+      } catch (_) {
+        // Skip unreadable side files (preview still works for video).
+      }
+    }
+    final main = _controller;
+    if (main != null && main.value.isInitialized) {
+      await _syncSideTo(main.value.position, playing: main.value.isPlaying);
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _applyMainVolume() async {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    await c.setVolume(widget.volume.clamp(0.0, 1.0));
+  }
+
+  Future<void> _applySideVolumes() async {
+    for (var i = 0; i < _sideControllers.length; i++) {
+      final vol = i < widget.sideAudio.length
+          ? widget.sideAudio[i].volume
+          : _sideMeta[i].volume;
+      await _sideControllers[i].setVolume(vol.clamp(0.0, 1.0));
+    }
+  }
+
+  Future<void> _syncSideTo(Duration position, {required bool playing}) async {
+    for (var i = 0; i < _sideControllers.length; i++) {
+      final meta = _sideMeta[i];
+      final c = _sideControllers[i];
+      final local = position - meta.offset;
+      if (local.isNegative) {
+        if (c.value.isPlaying) await c.pause();
+        continue;
+      }
+      final drift =
+          (c.value.position.inMilliseconds - local.inMilliseconds).abs();
+      if (drift > 120) {
+        await c.seekTo(local);
+      }
+      if (playing && !c.value.isPlaying) {
+        await c.play();
+      } else if (!playing && c.value.isPlaying) {
+        await c.pause();
+      }
+    }
+  }
+
   void _onTick() {
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
     widget.onPlaybackTick?.call(c.value.position, c.value.isPlaying);
+    // Fire-and-forget sync; ignore errors from disposed controllers.
+    _syncSideTo(c.value.position, playing: c.value.isPlaying);
   }
 
   void _maybeSeek() {
@@ -118,13 +220,40 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
     if (target == null || c == null || !c.value.isInitialized) return;
     if (_lastSeek == target) return;
     _lastSeek = target;
-    c.seekTo(target);
+    c.seekTo(target).then((_) {
+      _syncSideTo(target, playing: c.value.isPlaying);
+    });
+  }
+
+  Future<void> _togglePlay() async {
+    final c = _controller;
+    if (c == null) return;
+    if (c.value.isPlaying) {
+      await c.pause();
+      await _syncSideTo(c.value.position, playing: false);
+    } else {
+      await c.play();
+      await _syncSideTo(c.value.position, playing: true);
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _disposeAll() async {
+    _controller?.removeListener(_onTick);
+    await _controller?.dispose();
+    _controller = null;
+    for (final c in _sideControllers) {
+      await c.dispose();
+    }
+    _sideControllers.clear();
+    _sideMeta.clear();
+    _sideKey = '';
+    _lastSeek = null;
   }
 
   @override
   void dispose() {
-    _controller?.removeListener(_onTick);
-    _controller?.dispose();
+    _disposeAll();
     super.dispose();
   }
 
@@ -174,15 +303,7 @@ class _LocalVideoPreviewState extends State<LocalVideoPreview> {
               children: [
                 IconButton(
                   color: Colors.white,
-                  onPressed: () {
-                    setState(() {
-                      if (controller.value.isPlaying) {
-                        controller.pause();
-                      } else {
-                        controller.play();
-                      }
-                    });
-                  },
+                  onPressed: _togglePlay,
                   icon: Icon(
                     controller.value.isPlaying ? Icons.pause : Icons.play_arrow,
                   ),

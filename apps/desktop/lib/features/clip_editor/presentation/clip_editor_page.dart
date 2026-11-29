@@ -510,17 +510,34 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
 
   Future<void> _generateCaptions({bool replace = false}) async {
     if (_selectedClipId == null) return;
+    // Prefer original dialogue for captions unless the user picked a voice track.
+    String? sourceId = _voiceTrackId;
+    if (sourceId == null) {
+      for (final t in _tracks) {
+        if (t['kind']?.toString() == 'original') {
+          sourceId = t['id']?.toString();
+          break;
+        }
+      }
+    }
     setState(() {
       _busy = true;
+      _voiceTrackId = sourceId ?? _voiceTrackId;
       _message =
-          'Generating captions (may transcribe audio — wait a bit)…';
+          'Generating captions from ${sourceId == null ? "audio" : "selected voice source"} (may transcribe — wait)…';
     });
     try {
+      if (sourceId != null) {
+        await ref.read(apiClientProvider).setCaptionVoiceTrack(
+              _selectedClipId!,
+              trackId: sourceId,
+            );
+      }
       final subs = await ref.read(apiClientProvider).generateSubtitlesAdvanced(
             _selectedClipId!,
             preset: _captionPreset,
             replaceExisting: replace,
-            sourceTrackId: _voiceTrackId,
+            sourceTrackId: sourceId,
           );
       final cues = ((subs['content'] as List?) ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
@@ -777,12 +794,61 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
   }
 
   Future<void> _updateTrack(String id, Map<String, dynamic> patch) async {
+    // Optimistic local update so preview mute/volume reacts immediately.
+    setState(() {
+      for (final track in _tracks) {
+        if (track['id']?.toString() == id) {
+          track.addAll(patch);
+          break;
+        }
+      }
+    });
     try {
       await ref.read(apiClientProvider).updateAudioTrack(id, patch);
-      if (_selectedClipId != null) await _loadClip(_selectedClipId!);
     } catch (error) {
       setState(() => _message = 'Track update failed: $error');
+      if (_selectedClipId != null) await _loadClip(_selectedClipId!);
     }
+  }
+
+  /// Baked clip audio gain for the preview player (original × master).
+  double _previewOriginalVolume() {
+    Map<String, dynamic>? original;
+    for (final t in _tracks) {
+      if (t['kind']?.toString() == 'original') {
+        original = t;
+        break;
+      }
+    }
+    if (original == null) return _masterVolume.clamp(0.0, 1.0);
+    if (original['enabled'] == false || original['muted'] == true) return 0.0;
+    final vol = (original['volume'] as num?)?.toDouble() ?? 1.0;
+    return (vol * _masterVolume).clamp(0.0, 1.0);
+  }
+
+  /// Imported music / voice-over files mixed into the live preview.
+  List<PreviewSideAudio> _previewSideAudio() {
+    final out = <PreviewSideAudio>[];
+    for (final track in _tracks) {
+      final kind = track['kind']?.toString() ?? '';
+      if (kind == 'original') continue;
+      if (track['enabled'] == false || track['muted'] == true) continue;
+      final path = track['file_path']?.toString();
+      if (path == null || path.isEmpty) continue;
+      final vol = ((track['volume'] as num?)?.toDouble() ?? 1.0) * _masterVolume;
+      final offsetSec = ((track['offset_seconds'] as num?) ??
+              (track['start_seconds'] as num?) ??
+              0)
+          .toDouble();
+      out.add(
+        PreviewSideAudio(
+          filePath: path,
+          volume: vol.clamp(0.0, 1.0),
+          offset: Duration(milliseconds: (offsetSec * 1000).round()),
+        ),
+      );
+    }
+    return out;
   }
 
   String _previewUrl({String? token}) {
@@ -933,6 +999,8 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                                       networkUrl: browserUrl,
                                       onPlaybackTick: _onPlaybackTick,
                                       seekTo: _seekTo,
+                                      volume: _previewOriginalVolume(),
+                                      sideAudio: _previewSideAudio(),
                                     ),
                                   ),
                                   // CAPTIONS LAYER — live style preview (before Apply)
@@ -1158,6 +1226,12 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
     return ListView(
       padding: const EdgeInsets.only(top: 12),
       children: [
+        const Text(
+          'Preview mix: mute/volume/music apply to the player on the left. '
+          'Render version bakes the final mix into the file.',
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 8),
         Text('Master volume ${(_masterVolume * 100).round()}%'),
         Slider(
           value: _masterVolume,
@@ -1279,11 +1353,22 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                       spacing: 8,
                       children: [
                         FilterChip(
-                          label: Text(
-                            track['muted'] == true ? 'Muted' : 'Audible',
+                          avatar: Icon(
+                            track['muted'] == true
+                                ? Icons.volume_off
+                                : Icons.volume_up,
+                            size: 16,
                           ),
-                          selected: track['muted'] == true,
-                          onSelected: (v) => _updateTrack(id, {'muted': v}),
+                          label: Text(
+                            track['muted'] == true
+                                ? 'Muted (tap to unmute)'
+                                : 'Playing (tap to mute)',
+                          ),
+                          selected: track['muted'] != true,
+                          onSelected: (_) => _updateTrack(
+                            id,
+                            {'muted': track['muted'] != true},
+                          ),
                         ),
                         FilterChip(
                           label: Text(
@@ -1291,9 +1376,14 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                                 ? 'Exclude export'
                                 : 'In export',
                           ),
-                          selected: track['exclude_from_export'] == true,
-                          onSelected: (v) =>
-                              _updateTrack(id, {'exclude_from_export': v}),
+                          selected: track['exclude_from_export'] != true,
+                          onSelected: (_) => _updateTrack(
+                            id,
+                            {
+                              'exclude_from_export':
+                                  track['exclude_from_export'] != true,
+                            },
+                          ),
                         ),
                       ],
                     ),
@@ -1305,8 +1395,10 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
                           .clamp(0, 2),
                       min: 0,
                       max: 2,
+                      onChanged: (v) {
+                        setState(() => track['volume'] = v);
+                      },
                       onChangeEnd: (v) => _updateTrack(id, {'volume': v}),
-                      onChanged: (_) {},
                     ),
                     Text(
                       'Offset ${offset.toStringAsFixed(2)}s  · starts at ${offset.toStringAsFixed(2)}s on the clip timeline',
@@ -1682,7 +1774,8 @@ class _ClipEditorPageState extends ConsumerState<ClipEditorPage>
         if (_cues.isEmpty)
           const Text(
             'No captions yet — sample text only shows style. '
-            'Click Generate captions (wait for transcription) to create timed cues on the video.',
+            'In Audio click Use for captions on Original audio, then Generate captions '
+            '(wait for transcription). Music tracks are not used for speech.',
             style: TextStyle(color: AppTheme.textSecondary),
           ),
         for (var i = 0; i < _cues.length; i++)

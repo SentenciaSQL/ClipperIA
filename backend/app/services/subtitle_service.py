@@ -282,8 +282,9 @@ class SubtitleService:
         )
         if not cues:
             raise ValueError(
-                "Could not produce captions — no speech detected in the selected voice "
-                "source for this clip window. Try another voice track or Preview from voice track."
+                "No speech detected in this clip window for the selected voice source. "
+                "In Audio, click Use for captions on Original audio (not music), then "
+                "Generate captions again. Game trailers with little dialogue may still be empty."
             )
 
         preserved_style = None
@@ -343,12 +344,18 @@ class SubtitleService:
             raise FileNotFoundError(
                 "Voice track file missing — pick another track or re-import audio."
             )
+        meta = dict(getattr(track, "meta_json", None) or {})
+        # Demucs stems are aligned to the full media timeline — slice the clip window.
+        slice_window = bool(meta.get("demucs")) or str(track.kind or "").startswith(
+            "stem_"
+        )
         return self._transcribe_file_to_cues(
             Path(track.file_path),
             clip,
             language=language,
             cache_key=f"track-{track.id}",
-            timeline_offset=float(track.start_seconds or 0.0),
+            timeline_offset=0.0 if slice_window else float(track.start_seconds or 0.0),
+            slice_to_clip_window=slice_window,
         )
 
     def preview_regenerate(
@@ -707,7 +714,9 @@ class SubtitleService:
             match = next((t for t in tracks if t.id == preferred), None)
             if match is not None:
                 return match
-        for kind in ("voiceover", "stem_vocals", "narration", "original"):
+        # Prefer original dialogue first — stems/music beds often have no usable speech
+        # for short clip windows unless the user explicitly picked them.
+        for kind in ("original", "voiceover", "stem_vocals", "narration"):
             match = next(
                 (t for t in tracks if t.kind == kind and t.enabled and not t.muted),
                 None,
@@ -770,15 +779,25 @@ class SubtitleService:
             extract_wav_mono_16k(source, wav)
         job_manager.acquire_gpu()
         try:
-            result = FasterWhisperProvider(self._settings).transcribe(
+            provider = FasterWhisperProvider(self._settings)
+            result = provider.transcribe(
                 str(wav),
                 model_size=self._settings.whisper_model_size,
                 language=language,
                 vad_filter=True,
             )
+            segments = result.get("segments") or []
+            # Short clip windows / game trailers often lose speech under VAD — retry once.
+            if not segments:
+                result = provider.transcribe(
+                    str(wav),
+                    model_size=self._settings.whisper_model_size,
+                    language=language,
+                    vad_filter=False,
+                )
+                segments = result.get("segments") or []
         finally:
             job_manager.release_gpu()
-        segments = result.get("segments") or []
         cues: list[dict[str, Any]] = []
         for seg in segments:
             start = float(seg.get("start") or 0) + timeline_offset
