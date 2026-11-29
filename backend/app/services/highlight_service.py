@@ -103,8 +103,13 @@ class HighlightService:
         report(20, "audio_intensity")
         intensity = analyze_audio_intensity(audio_path)
 
-        report(35, "visual_events")
-        visual = detect_visual_changes(source)
+        report(30, "visual_events")
+        # Sparse seek-based sampling; avoid decoding every frame on long/4K media.
+        visual = detect_visual_changes(
+            source,
+            max_samples=360,
+            progress=lambda v, _s: report(30 + (v / 100.0) * 15, "visual_events"),
+        )
 
         transcript = self._transcripts.latest_for_media(media_asset_id)
         segments = ((transcript.segments_json or {}).get("segments") if transcript else None) or []
