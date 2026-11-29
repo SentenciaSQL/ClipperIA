@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/clip_editor/presentation/clip_editor_page.dart';
+import '../features/clip_intelligence/presentation/clip_intelligence_page.dart';
 import '../features/dashboard/presentation/dashboard_page.dart';
 import '../features/exports/presentation/exports_page.dart';
 import '../features/highlights/presentation/highlights_page.dart';
@@ -39,6 +40,11 @@ GoRouter createAppRouter() {
             path: '/highlights',
             name: 'highlights',
             builder: (context, state) => const HighlightsPage(),
+          ),
+          GoRoute(
+            path: '/intelligence',
+            name: 'intelligence',
+            builder: (context, state) => const ClipIntelligencePage(),
           ),
           GoRoute(
             path: '/editor',

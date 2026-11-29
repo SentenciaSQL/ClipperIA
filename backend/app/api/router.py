@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.routes import (
     analysis,
     automation,
+    clip_intelligence,
     clips,
     dashboard,
     editor,
@@ -28,6 +29,7 @@ api_router.include_router(media.router)
 api_router.include_router(jobs.router)
 api_router.include_router(analysis.router)
 api_router.include_router(clips.router)
+api_router.include_router(clip_intelligence.router)
 api_router.include_router(live.router)
 api_router.include_router(automation.router)
 api_router.include_router(editor.router)

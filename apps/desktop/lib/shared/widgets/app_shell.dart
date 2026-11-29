@@ -15,6 +15,7 @@ class AppShell extends ConsumerWidget {
     _NavItem('Video Library', Icons.video_library_outlined, '/library'),
     _NavItem('Live Monitor', Icons.sensors_outlined, '/live'),
     _NavItem('AI Highlights', Icons.auto_awesome_outlined, '/highlights'),
+    _NavItem('AI Clip Intelligence', Icons.psychology_outlined, '/intelligence'),
     _NavItem('Clip Editor', Icons.content_cut_outlined, '/editor'),
     _NavItem('Export Center', Icons.ios_share_outlined, '/exports'),
     _NavItem('Settings', Icons.settings_outlined, '/settings'),
