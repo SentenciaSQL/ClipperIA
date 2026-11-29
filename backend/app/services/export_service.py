@@ -40,7 +40,8 @@ class ExportService:
         if row is None:
             raise LookupError("Export not found")
         file_path = Path(row.file_path) if row.file_path else None
-        self._clips.delete_export(row)
+        self._db.delete(row)
+        self._db.commit()
         if delete_files and file_path is not None:
             delete_asset_files([file_path])
 

@@ -104,6 +104,9 @@ class ClipService:
 
     def delete_clip(self, clip_id: str, *, delete_files: bool = True) -> None:
         """Remove a clip and related DB rows; optionally delete generated files."""
+        from sqlalchemy import update
+
+        from app.infrastructure.database.models import ClipIntelligenceCandidate
         from app.media.storage import delete_asset_files
         from app.repositories.audio_track_repository import AudioTrackRepository
 
@@ -112,30 +115,55 @@ class ClipService:
             raise LookupError("Clip not found")
 
         paths: list[Path | None] = []
+        versions = self._clips.list_versions(clip_id)
+        exports = self._clips.list_exports(clip_id=clip_id)
+        subtitles = self._clips.list_subtitles(clip_id)
+        tracks = AudioTrackRepository(self._db).list_for_clip(clip_id)
+
         if delete_files:
             paths.append(Path(clip.file_path) if clip.file_path else None)
-            for version in self._clips.list_versions(clip_id):
+            # Also remove the clip directory if present
+            if clip.file_path:
+                paths.append(Path(clip.file_path).parent)
+            for version in versions:
                 paths.append(Path(version.file_path) if version.file_path else None)
-            for export in self._clips.list_exports(clip_id=clip_id):
+            for export in exports:
                 paths.append(Path(export.file_path) if export.file_path else None)
-            for sub in self._clips.list_subtitles(clip_id):
+            for sub in subtitles:
                 if sub.file_path:
                     paths.append(Path(sub.file_path))
-            # Sidecar caption files written by SubtitleService
             for ext in (".srt", ".ass", ".vtt"):
                 paths.append(self._settings.subtitles_dir / f"{clip_id}{ext}")
-            for track in AudioTrackRepository(self._db).list_for_clip(clip_id):
+            for track in tracks:
                 if track.kind != "original" and track.file_path:
                     paths.append(Path(track.file_path))
             paths.append(self._settings.cache_dir / "audio_imports" / clip_id)
             paths.append(self._settings.cache_dir / "demucs" / clip_id)
             caption_audio = self._settings.cache_dir / "caption_audio"
-            if caption_audio.is_dir():
-                for name in caption_audio.iterdir():
-                    if name.name.startswith(f"clip-{clip_id}"):
-                        paths.append(name)
+            try:
+                if caption_audio.is_dir():
+                    for name in caption_audio.iterdir():
+                        if name.name.startswith(f"clip-{clip_id}"):
+                            paths.append(name)
+            except OSError:
+                logger.warning("caption_audio_scan_failed", clip_id=clip_id)
 
-        self._clips.delete(clip)
+        # Explicit child cleanup avoids SQLAlchemy trying to NULL non-nullable FKs.
+        for row in tracks:
+            self._db.delete(row)
+        for row in exports:
+            self._db.delete(row)
+        for row in subtitles:
+            self._db.delete(row)
+        for row in versions:
+            self._db.delete(row)
+        self._db.execute(
+            update(ClipIntelligenceCandidate)
+            .where(ClipIntelligenceCandidate.clip_id == clip_id)
+            .values(clip_id=None)
+        )
+        self._db.delete(clip)
+        self._db.commit()
 
         if delete_files:
             delete_asset_files(paths)

@@ -225,10 +225,18 @@ class Clip(Base, TimestampMixin):
     project: Mapped[Optional[Project]] = relationship(back_populates="clips")
     media_asset: Mapped[MediaAsset] = relationship(back_populates="clips")
     highlight: Mapped[Optional[Highlight]] = relationship(back_populates="clips")
-    versions: Mapped[list[ClipVersion]] = relationship(back_populates="clip")
-    subtitles: Mapped[list[Subtitle]] = relationship(back_populates="clip")
-    exports: Mapped[list[Export]] = relationship(back_populates="clip")
-    audio_tracks: Mapped[list[ClipAudioTrack]] = relationship(back_populates="clip")
+    versions: Mapped[list[ClipVersion]] = relationship(
+        back_populates="clip", cascade="all, delete-orphan", passive_deletes=True
+    )
+    subtitles: Mapped[list[Subtitle]] = relationship(
+        back_populates="clip", cascade="all, delete-orphan", passive_deletes=True
+    )
+    exports: Mapped[list[Export]] = relationship(
+        back_populates="clip", cascade="all, delete-orphan", passive_deletes=True
+    )
+    audio_tracks: Mapped[list[ClipAudioTrack]] = relationship(
+        back_populates="clip", cascade="all, delete-orphan", passive_deletes=True
+    )
 
 
 class ClipAudioTrack(Base, TimestampMixin):

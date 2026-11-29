@@ -101,6 +101,8 @@ def delete_clip(
         ClipService(db).delete_clip(clip_id, delete_files=delete_files)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"Delete clip failed: {exc}") from exc
 
 
 @router.post("/clips/generate", status_code=status.HTTP_202_ACCEPTED)
@@ -245,6 +247,8 @@ def delete_export(
         ExportService(db).delete_export(export_id, delete_files=delete_files)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=f"Delete export failed: {exc}") from exc
 
 
 @router.get("/exports/{export_id}/download")
